@@ -1,0 +1,127 @@
+# sandbox.yaml - https://docs.microsandbox.dev/cli/configuration
+#
+# Usage:
+#   - Start: msb create --name parakeet-ffm --conf sandbox.yaml
+#   - Update: msb create --name parakeet-ffm --conf sandbox.yaml --replace
+#   - Stop: msb stop parakeet-ffm
+#   - Setup Dependencies: msb exec parakeet-ffm -- setup
+#   - Run scripts defined below: msb exec parakeet-ffm -- $script
+#
+# Layout:
+#   - This file holds everything with relative paths (mounts resolve relative to it),
+#     plus the build-only network policy.
+#   - .sandbox/net-agent.yaml replaces the network policy with a complete one that
+#     also allows Claude Code and GitHub. Keep its build hosts in sync with this file.
+#   - Overlays in ~/.microsandbox/overlays/ only add env, scripts and secrets,
+#     which merge by key, and never set a network policy or mounts.
+#
+# Note: .git/config is read-only inside the sandbox, so git commands that write
+# repo config (submodule init, remote add, branch --set-upstream) must run on the host.
+#
+image: "eclipse-temurin:25-jdk-noble"
+workdir: "/app"
+labels:
+  org: "jvoice-project"
+  repo: "parakeet-ffm"
+mounts:
+  # Git
+  - bind: "./.git"
+    target: "/app/.git"
+  - bind: "./.git/config"
+    target: "/app/.git/config"
+    readonly: true
+  - bind: "./.git/hooks"
+    target: "/app/.git/hooks"
+    readonly: true
+  - bind: "./.gitignore"
+    target: "/app/.gitignore"
+  - bind: "./.gitmodules"
+    target: "/app/.gitmodules"
+    readonly: true
+  # GitHub
+  - bind: "./.github"
+    target: "/app/.github"
+  # Maven Wrapper
+  - bind: "./.mvn"
+    target: "/app/.mvn"
+    readonly: true
+  - bind: "./mvnw"
+    target: "/app/mvnw"
+    readonly: true
+  - bind: "./mvnw.cmd"
+    target: "/app/mvnw.cmd"
+    readonly: true
+  # Source Code & Build Scripts
+  - bind: "./scripts"
+    target: "/app/scripts"
+  - bind: "./src"
+    target: "/app/src"
+  - bind: "./pom.xml"
+    target: "/app/pom.xml"
+  - bind: "./parakeet-ffm"
+    target: "/app/parakeet-ffm"
+  - bind: "./parakeet-ffm-vulkan"
+    target: "/app/parakeet-ffm-vulkan"
+  - bind: "./LICENSE"
+    target: "/app/LICENSE"
+    readonly: true
+  # Documentation
+  - bind: "./BUILD.md"
+    target: "/app/BUILD.md"
+  - bind: "./PUBLISH.md"
+    target: "/app/PUBLISH.md"
+  - bind: "./README.md"
+    target: "/app/README.md"
+  # Shared across sandboxes
+  - named: m2-cache
+    target: "/root/.m2"
+    create: ensure-exists
+network:
+  # Hostname allow rules only work for HTTPS with TLS interception: in strict mode
+  # (the default), HTTPS that can't be inspected is denied. The guest's system trust
+  # store gets the sandbox CA automatically; Java gets it via msb-trust.sh in setup.
+  # Later files that set policy/allow replace only those keys, so tls carries over.
+  tls:
+    enabled: true
+  policy: public
+  # A non-empty allow list makes egress deny-by-default.
+  allow:
+    # apt (Ubuntu noble; ports.ubuntu.com serves arm64)
+    - "archive.ubuntu.com"
+    - "security.ubuntu.com"
+    - "ports.ubuntu.com"
+    # Maven wrapper distribution, dependencies and plugins
+    - "repo.maven.apache.org"
+    # git submodule (mudler/parakeet.cpp)
+    - "github.com"
+    # Test data downloaded by maven-antrun-plugin
+    - "raw.githubusercontent.com"
+    - "huggingface.co"
+    - "*.huggingface.co"
+    - "*.hf.co"
+shell: "/bin/bash"
+env:
+  MAVEN_OPTS: "-Dorg.jline.terminal.dumb=true -Dorg.jline.terminal.exec=false -Dorg.jline.terminal.provider=dumb"
+  # Trust the bind-mounted repo (owned by the host user, not guest root) via command-scope git config.
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: "safe.directory"
+  GIT_CONFIG_VALUE_0: "/app"
+scripts:
+  setup: |
+    apt-get update
+    apt-get install -y --no-install-recommends unzip git curl cmake build-essential g++
+    rm -rf /var/lib/apt/lists/*
+    if git submodule status | grep -q '^-'; then
+      echo "Submodules are not initialised. Run 'git submodule init' on the host, then re-run setup." >&2
+      exit 1
+    fi
+    git submodule update --recursive
+    # Add the TLS interception CA to the JDK's trust store (Maven); the system store
+    # already has it. msb-trust.sh imports /.msb/tls/ca.pem via keytool -cacerts.
+    curl -fsSL -o /tmp/msb-trust.sh \
+      https://raw.githubusercontent.com/superradcompany/microsandbox/refs/heads/main/scripts/msb-trust/msb-trust.sh
+    sh /tmp/msb-trust.sh java || exit 1
+    rm -f /tmp/msb-trust.sh
+  native: "./scripts/build_linux.sh"
+  test: "./mvnw test"
+  pkg: "./mvnw package"

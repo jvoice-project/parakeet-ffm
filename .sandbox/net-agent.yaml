@@ -1,0 +1,34 @@
+# .sandbox/net-agent.yaml - complete network policy for sandboxes with Claude Code and GitHub CLI.
+#
+# Use after sandbox.yaml: msb create ... --conf sandbox.yaml --conf .sandbox/net-agent.yaml
+# It replaces the whole network policy of sandbox.yaml, so the build hosts are
+# repeated here. Keep them in sync with sandbox.yaml.
+#
+network:
+  policy: public
+  # A non-empty allow list makes egress deny-by-default.
+  allow:
+    # apt (Ubuntu noble; ports.ubuntu.com serves arm64)
+    - "archive.ubuntu.com"
+    - "security.ubuntu.com"
+    - "ports.ubuntu.com"
+    # Maven wrapper distribution, dependencies and plugins
+    - "repo.maven.apache.org"
+    # git submodule (mudler/parakeet.cpp)
+    - "github.com"
+    # Test data downloaded by maven-antrun-plugin
+    - "raw.githubusercontent.com"
+    - "huggingface.co"
+    - "*.huggingface.co"
+    - "*.hf.co"
+    # Claude Code (claude.yaml overlay)
+    - "claude.ai"               # install.sh, account sign-in
+    - "downloads.claude.ai"     # native installer and auto-updater
+    - "api.anthropic.com"       # Claude API
+    - "platform.claude.com"     # OAuth token exchange and refresh
+    # GitHub CLI (gh.yaml overlay)
+    - "cli.github.com"          # apt repository
+    - "api.github.com"
+    - "uploads.github.com"      # release asset uploads
+    - "codeload.github.com"     # archive downloads
+    - "objects.githubusercontent.com"  # release asset downloads
