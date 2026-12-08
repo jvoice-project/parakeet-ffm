@@ -4,7 +4,22 @@ set -e
 # Ensure we are in the project root
 cd "$(dirname "$0")/.."
 
-echo "Building native libraries for all supported platforms using Docker..."
+# Optional build variant (env VARIANT): empty for the CPU library, or "vulkan" for the
+# library bundled with the parakeet-ffm-vulkan add-on.
+VARIANT=${VARIANT:-}
+case $VARIANT in
+    "")
+        DOCKERFILE=scripts/Dockerfile
+        NATIVE_DIR=parakeet-ffm/src/main/resources/io/github/jvoiceproject/parakeet/native ;;
+    vulkan)
+        DOCKERFILE=scripts/Dockerfile.vulkan
+        NATIVE_DIR=parakeet-ffm-vulkan/src/main/resources/io/github/jvoiceproject/parakeet/vulkan/native ;;
+    *)
+        echo "Unsupported variant: ${VARIANT}"
+        exit 1 ;;
+esac
+
+echo "Building ${VARIANT:-cpu} native libraries for all supported Linux platforms using Docker..."
 
 # Initialize submodules if not already done
 if [ ! -f "src/main/native/parakeet/CMakeLists.txt" ]; then
@@ -19,11 +34,10 @@ docker buildx build \
     --platform linux/amd64,linux/arm64 \
     --target export \
     --output "type=local,dest=target/native-export" \
-    --file scripts/Dockerfile \
+    --file "$DOCKERFILE" \
     .
 
 # Ensure resource directories exist
-NATIVE_DIR=parakeet-ffm/src/main/resources/io/github/jvoiceproject/parakeet/native
 mkdir -p $NATIVE_DIR/linux-x86-64 $NATIVE_DIR/linux-aarch64
 
 # Binaries

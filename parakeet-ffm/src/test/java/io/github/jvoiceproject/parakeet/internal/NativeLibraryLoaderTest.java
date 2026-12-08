@@ -20,11 +20,16 @@
 package io.github.jvoiceproject.parakeet.internal;
 
 import io.github.jvoiceproject.parakeet.FakeParakeetBinding;
+import io.github.jvoiceproject.parakeet.spi.NativeLibraryProvider;
 
+import java.io.ByteArrayInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -104,9 +109,100 @@ public class NativeLibraryLoaderTest {
 
     @Test
     void loadSucceedsWithBundledLibrary() throws IOException {
-        ParakeetBinding binding = NativeLibraryLoader.load();
-        assertNotNull(binding);
-        assertEquals(ParakeetBinding.EXPECTED_ABI_VERSION, binding.parakeet_capi_abi_version());
+        NativeLibraryLoader.LoadedLibrary library = NativeLibraryLoader.load();
+        assertNotNull(library.binding());
+        assertEquals(
+                ParakeetBinding.EXPECTED_ABI_VERSION,
+                library.binding().parakeet_capi_abi_version());
+        String expectedBackend =
+                System.getProperty(NativeLibraryLoader.LIBRARY_PATH_PROPERTY) != null
+                        ? NativeLibraryLoader.CUSTOM_BACKEND
+                        : "cpu";
+        assertEquals(expectedBackend, library.backend());
+    }
+
+    @Test
+    void loadFallsBackToBundledLibraryWhenPreferredLibraryFailsToLink() throws IOException {
+        NativeLibraryLoader.LoadedLibrary library =
+                NativeLibraryLoader.load(
+                        List.of(new BundledLibraryProvider(), new CorruptLibraryProvider()),
+                        NativeLibraryLoader.AUTO_BACKEND);
+        assertEquals("cpu", library.backend());
+    }
+
+    @Test
+    void loadPrefersProviderWithHigherPriority() throws IOException {
+        EmptyProvider preferred = new EmptyProvider();
+        NativeLibraryLoader.load(
+                List.of(new BundledLibraryProvider(), preferred), NativeLibraryLoader.AUTO_BACKEND);
+        assertTrue(preferred.opened, "Provider with higher priority should be tried first");
+    }
+
+    @Test
+    void loadRethrowsLinkFailureWhenNoFallbackIsAvailable() {
+        LinkageError ex =
+                assertThrows(
+                        LinkageError.class,
+                        () ->
+                                NativeLibraryLoader.load(
+                                        List.of(new CorruptLibraryProvider()),
+                                        NativeLibraryLoader.AUTO_BACKEND));
+        assertTrue(ex.getMessage().contains("Failed to link native parakeet library"));
+    }
+
+    @Test
+    void loadSkipsProviderWithoutLibraryForPlatform() throws IOException {
+        NativeLibraryLoader.LoadedLibrary library =
+                NativeLibraryLoader.load(
+                        List.of(new EmptyProvider(), new BundledLibraryProvider()),
+                        NativeLibraryLoader.AUTO_BACKEND);
+        assertEquals("cpu", library.backend());
+    }
+
+    @Test
+    void loadDoesNotFallBackWhenBackendIsForced() {
+        LinkageError ex =
+                assertThrows(
+                        LinkageError.class,
+                        () ->
+                                NativeLibraryLoader.load(
+                                        List.of(
+                                                new BundledLibraryProvider(),
+                                                new CorruptLibraryProvider()),
+                                        "corrupt"));
+        assertTrue(ex.getMessage().contains("Failed to link native parakeet library"));
+    }
+
+    @Test
+    void loadLoadsForcedBackend() throws IOException {
+        NativeLibraryLoader.LoadedLibrary library =
+                NativeLibraryLoader.load(
+                        List.of(new BundledLibraryProvider(), new CorruptLibraryProvider()), "cpu");
+        assertEquals("cpu", library.backend());
+    }
+
+    @Test
+    void loadFailsWhenForcedBackendIsNotAvailable() {
+        IOException ex =
+                assertThrows(
+                        IOException.class,
+                        () ->
+                                NativeLibraryLoader.load(
+                                        List.of(new BundledLibraryProvider()), "vulkan"));
+        assertTrue(ex.getMessage().contains("no provider for it is available"));
+        assertTrue(ex.getMessage().contains("parakeet-ffm-vulkan"));
+    }
+
+    @Test
+    void loadFailsWhenForcedBackendHasNoLibraryForPlatform() {
+        FileNotFoundException ex =
+                assertThrows(
+                        FileNotFoundException.class,
+                        () ->
+                                NativeLibraryLoader.load(
+                                        List.of(new BundledLibraryProvider(), new EmptyProvider()),
+                                        "empty"));
+        assertTrue(ex.getMessage().contains("bundles no native library for"));
     }
 
     @Test
@@ -136,19 +232,22 @@ public class NativeLibraryLoaderTest {
     }
 
     @Test
-    void extractFromResourcesFailsWithFileNotFoundExceptionWhenMissingOnClasspath() {
+    void loadFailsWithFileNotFoundExceptionWhenNoLibraryIsBundled() {
         FileNotFoundException ex =
                 assertThrows(
                         FileNotFoundException.class,
                         () ->
-                                NativeLibraryLoader.extractFromResources(
-                                        "/io/github/jvoiceproject/parakeet/native/missing/libparakeet.so",
-                                        ".so"));
+                                NativeLibraryLoader.load(
+                                        List.of(new EmptyProvider()),
+                                        NativeLibraryLoader.AUTO_BACKEND));
         assertTrue(ex.getMessage().contains("Bundled native library not found on classpath"));
         assertTrue(
                 ex.getMessage()
                         .contains(
-                                "/io/github/jvoiceproject/parakeet/native/missing/libparakeet.so"));
+                                "/io/github/jvoiceproject/parakeet/native/"
+                                        + NativeLibraryLoader.getPlatform()
+                                        + "/"
+                                        + NativeLibraryLoader.getLibraryFileName()));
     }
 
     @Test
@@ -167,6 +266,46 @@ public class NativeLibraryLoaderTest {
                 System.clearProperty("parakeet.library.path");
             }
             Files.deleteIfExists(tempFile);
+        }
+    }
+
+    /** Provides a library that cannot be linked, preferred over the bundled library. */
+    private static final class CorruptLibraryProvider implements NativeLibraryProvider {
+        @Override
+        public String backend() {
+            return "corrupt";
+        }
+
+        @Override
+        public int priority() {
+            return 100;
+        }
+
+        @Override
+        public InputStream openLibrary(String platform, String libraryFileName) {
+            return new ByteArrayInputStream(
+                    "not a valid shared library".getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    /** Provides no library for any platform, preferred over the bundled library. */
+    private static final class EmptyProvider implements NativeLibraryProvider {
+        boolean opened;
+
+        @Override
+        public String backend() {
+            return "empty";
+        }
+
+        @Override
+        public int priority() {
+            return 100;
+        }
+
+        @Override
+        public InputStream openLibrary(String platform, String libraryFileName) {
+            opened = true;
+            return null;
         }
     }
 }

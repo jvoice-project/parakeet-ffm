@@ -1,0 +1,32 @@
+# syntax=docker/dockerfile:1
+
+# Builds the Vulkan variant of libparakeet for the parakeet-ffm-vulkan add-on.
+# Ubuntu 24.04 is required for a glslc and Vulkan headers recent enough for ggml-vulkan,
+# so the resulting library requires GLIBC >= 2.38.
+FROM ubuntu:24.04 AS native-builder
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    build-essential \
+    cmake \
+    git \
+    glslc \
+    libvulkan-dev \
+    spirv-headers \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+
+COPY .git .git
+COPY .gitmodules .gitmodules
+COPY scripts/build_linux.sh .
+COPY src src
+
+ARG TARGETARCH
+
+RUN TARGETARCH=${TARGETARCH} VARIANT=vulkan ./build_linux.sh
+
+# Stage 2: Export binaries
+FROM scratch AS export
+COPY --from=native-builder /workspace/parakeet-ffm-vulkan/src/main/resources/io/github/jvoiceproject/parakeet/vulkan/native/linux-*/libparakeet.so /

@@ -24,6 +24,9 @@ module io.github.jvoiceproject.parakeet {
     exports io.github.jvoiceproject.parakeet.transcribe;
     exports io.github.jvoiceproject.parakeet.util;
     exports io.github.jvoiceproject.parakeet.vad;
+    exports io.github.jvoiceproject.parakeet.spi;
+
+    uses io.github.jvoiceproject.parakeet.spi.NativeLibraryProvider;
 
     opens io.github.jvoiceproject.parakeet to
             com.google.gson;

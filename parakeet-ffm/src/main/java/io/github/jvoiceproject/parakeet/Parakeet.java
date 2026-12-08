@@ -43,12 +43,21 @@ import com.google.gson.reflect.TypeToken;
 public final class Parakeet {
 
     private static volatile ParakeetBinding instance;
+    private static volatile String backend;
     private static volatile boolean libraryLoaded;
 
     private Parakeet() {}
 
     /**
      * Loads the native parakeet library.
+     *
+     * <p>If an add-on artifact such as {@code parakeet-ffm-vulkan} is on the class or module path,
+     * its library is preferred over the CPU library bundled with parakeet-ffm. If it cannot be
+     * loaded, e.g. because the Vulkan loader {@code libvulkan.so.1} is not installed, the CPU
+     * library is loaded instead. Set the {@code parakeet.backend} system property (e.g. {@code
+     * -Dparakeet.backend=cpu}) to force a specific backend without fallback, or {@code
+     * parakeet.library.path} to load a custom-built library. Use {@link #nativeBackend()} to check
+     * which library has been loaded.
      *
      * @throws IOException if the native library cannot be located or extracted
      * @throws UnsupportedOperationException if the operating system or architecture is not
@@ -60,7 +69,9 @@ public final class Parakeet {
         if (!libraryLoaded) {
             synchronized (Parakeet.class) {
                 if (!libraryLoaded) {
-                    instance = NativeLibraryLoader.load();
+                    NativeLibraryLoader.LoadedLibrary library = NativeLibraryLoader.load();
+                    instance = library.binding();
+                    backend = library.backend();
                     libraryLoaded = true;
                 }
             }
@@ -74,6 +85,22 @@ public final class Parakeet {
      */
     public static boolean isLibraryLoaded() {
         return libraryLoaded;
+    }
+
+    /**
+     * Returns the backend the loaded native library has been built for.
+     *
+     * <p>This is {@code cpu} for the library bundled with parakeet-ffm (which uses Metal on Apple
+     * Silicon), the backend name of an add-on artifact such as {@code vulkan}, or {@code custom}
+     * for a library loaded from the {@code parakeet.library.path} system property. Note that a GPU
+     * library still runs on the CPU if no supported GPU is found at runtime.
+     *
+     * @return the backend name
+     * @throws IllegalStateException if the native library is not loaded.
+     */
+    public static String nativeBackend() {
+        assertLibraryLoaded();
+        return backend;
     }
 
     /**
@@ -207,11 +234,13 @@ public final class Parakeet {
             NativeLibraryLoader.validateAbiVersion(binding, "custom binding");
             synchronized (Parakeet.class) {
                 instance = binding;
+                backend = NativeLibraryLoader.CUSTOM_BACKEND;
                 libraryLoaded = true;
             }
         } else {
             synchronized (Parakeet.class) {
                 instance = null;
+                backend = null;
                 libraryLoaded = false;
             }
         }

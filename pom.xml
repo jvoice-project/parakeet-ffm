@@ -29,6 +29,7 @@
 
   <modules>
     <module>parakeet-ffm</module>
+    <module>parakeet-ffm-vulkan</module>
   </modules>
 
   <scm>
@@ -62,6 +63,11 @@
 
   <dependencyManagement>
     <dependencies>
+      <dependency>
+        <groupId>io.github.jvoice-project</groupId>
+        <artifactId>parakeet-ffm</artifactId>
+        <version>${project.version}</version>
+      </dependency>
       <dependency>
         <groupId>com.google.code.gson</groupId>
         <artifactId>gson</artifactId>
