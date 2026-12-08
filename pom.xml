@@ -4,9 +4,10 @@
   <modelVersion>4.0.0</modelVersion>
 
   <groupId>io.github.jvoice-project</groupId>
-  <artifactId>parakeet-ffm</artifactId>
+  <artifactId>parakeet-ffm-parent</artifactId>
   <version>0.6.1.6-SNAPSHOT</version>
-  <name>parakeet-ffm</name>
+  <packaging>pom</packaging>
+  <name>parakeet-ffm-parent</name>
   <description>A Foreign Function &amp; Memory (FFM) wrapper for parakeet.cpp</description>
   <url>https://github.com/jvoice-project/parakeet-ffm</url>
 
@@ -25,6 +26,10 @@
       <organizationUrl>https://github.com/florian-h05</organizationUrl>
     </developer>
   </developers>
+
+  <modules>
+    <module>parakeet-ffm</module>
+  </modules>
 
   <scm>
     <connection>scm:git:git://github.com/jvoice-project/parakeet-ffm.git</connection>
@@ -55,148 +60,151 @@
     <test.vad.model.name>silero-vad-f16.gguf</test.vad.model.name>
   </properties>
 
-  <dependencies>
-    <dependency>
-      <groupId>com.google.code.gson</groupId>
-      <artifactId>gson</artifactId>
-      <version>${gson.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>org.junit.jupiter</groupId>
-      <artifactId>junit-jupiter-api</artifactId>
-      <version>${junit.version}</version>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.junit.jupiter</groupId>
-      <artifactId>junit-jupiter</artifactId>
-      <version>${junit.version}</version>
-      <scope>test</scope>
-    </dependency>
-  </dependencies>
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>com.google.code.gson</groupId>
+        <artifactId>gson</artifactId>
+        <version>${gson.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.junit.jupiter</groupId>
+        <artifactId>junit-jupiter-api</artifactId>
+        <version>${junit.version}</version>
+        <scope>test</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.junit.jupiter</groupId>
+        <artifactId>junit-jupiter</artifactId>
+        <version>${junit.version}</version>
+        <scope>test</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
 
   <build>
     <resources>
       <resource>
         <directory>src/main/resources</directory>
       </resource>
+      <!-- Include LICENSE from the repository root in every module's JAR -->
+      <resource>
+        <targetPath>META-INF</targetPath>
+        <directory>${maven.multiModuleProjectDirectory}</directory>
+        <includes>
+          <include>LICENSE</include>
+        </includes>
+      </resource>
+      <!-- Include each module's own NOTICE, listing the third-party content it bundles -->
       <resource>
         <targetPath>META-INF</targetPath>
         <directory>${project.basedir}</directory>
         <includes>
-          <include>LICENSE</include>
           <include>NOTICE</include>
         </includes>
       </resource>
     </resources>
+    <pluginManagement>
+      <plugins>
+        <!-- Antrun Plugin to download models and test audio for integration tests -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-antrun-plugin</artifactId>
+          <version>3.2.0</version>
+          <executions>
+            <execution>
+              <id>download-test-data</id>
+              <goals>
+                <goal>run</goal>
+              </goals>
+              <phase>generate-test-resources</phase>
+              <configuration>
+                <skip>${skipDownloadTestData}</skip>
+                <target>
+                  <mkdir dir="${test.resources.dir}"/>
+                  <echo message="Checking and downloading test models in ${test.resources.dir} (skipping if already present)..."/>
+                  <get dest="${test.resources.dir}/${test.model.name}" skipexisting="true" src="${test.model.url}/${test.model.name}"/>
+                  <get dest="${test.resources.dir}/${test.stream.model.name}" skipexisting="true" src="${test.model.url}/${test.stream.model.name}"/>
+                  <get dest="${test.resources.dir}/${test.vad.model.name}" skipexisting="true" src="${test.model.url}/${test.vad.model.name}"/>
+                  <get dest="${test.resources.dir}/${test.audio.name}" skipexisting="true" src="${test.audio.url}"/>
+                  <delete dir="${test.output.dir}"/>
+                  <mkdir dir="${test.output.dir}"/>
+                </target>
+              </configuration>
+            </execution>
+          </executions>
+        </plugin>
+        <!-- Compiler Plugin -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-compiler-plugin</artifactId>
+          <version>3.16.0</version>
+        </plugin>
+        <!-- Surefire Plugin to configure env for tests -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <version>3.6.1</version>
+          <configuration>
+            <forkCount>1</forkCount>
+            <reuseForks>true</reuseForks>
+            <environmentVariables>
+              <LC_NUMERIC>C</LC_NUMERIC>
+              <LC_ALL>C.UTF-8</LC_ALL>
+              <PARAKEET_MODEL>${test.resources.dir}/${test.model.name}</PARAKEET_MODEL>
+              <PARAKEET_STREAM_MODEL>${test.resources.dir}/${test.stream.model.name}</PARAKEET_STREAM_MODEL>
+              <PARAKEET_VAD_MODEL>${test.resources.dir}/${test.vad.model.name}</PARAKEET_VAD_MODEL>
+              <TEST_AUDIO>${test.resources.dir}/${test.audio.name}</TEST_AUDIO>
+              <EXPECTED_TEXT>${test.expected.text}</EXPECTED_TEXT>
+              <OUTPUT_DIR>${test.output.dir}</OUTPUT_DIR>
+            </environmentVariables>
+          </configuration>
+        </plugin>
+        <!-- Source Plugin to attach sources as JAR -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-source-plugin</artifactId>
+          <version>3.4.0</version>
+          <executions>
+            <execution>
+              <id>attach-sources</id>
+              <goals>
+                <goal>jar-no-fork</goal>
+              </goals>
+            </execution>
+          </executions>
+        </plugin>
+        <!-- JavaDoc Plugin to attach JavaDoc as JAR -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-javadoc-plugin</artifactId>
+          <version>3.12.0</version>
+          <configuration>
+            <doclint>all,-missing</doclint>
+            <additionalOptions>
+              <additionalOption>--enable-preview</additionalOption>
+            </additionalOptions>
+          </configuration>
+          <executions>
+            <execution>
+              <id>attach-javadocs</id>
+              <goals>
+                <goal>jar</goal>
+              </goals>
+            </execution>
+          </executions>
+        </plugin>
+      </plugins>
+    </pluginManagement>
     <plugins>
-      <!-- Antrun Plugin to download models and test audio for integration tests -->
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-antrun-plugin</artifactId>
-        <version>3.2.0</version>
-        <executions>
-          <execution>
-            <id>download-test-data</id>
-            <goals>
-              <goal>run</goal>
-            </goals>
-            <phase>generate-test-resources</phase>
-            <configuration>
-              <skip>${skipDownloadTestData}</skip>
-              <target>
-                <mkdir dir="${test.resources.dir}"/>
-                <echo message="Checking and downloading test models in ${test.resources.dir} (skipping if already present)..."/>
-                <get dest="${test.resources.dir}/${test.model.name}" skipexisting="true" src="${test.model.url}/${test.model.name}"/>
-                <get dest="${test.resources.dir}/${test.stream.model.name}" skipexisting="true" src="${test.model.url}/${test.stream.model.name}"/>
-                <get dest="${test.resources.dir}/${test.vad.model.name}" skipexisting="true" src="${test.model.url}/${test.vad.model.name}"/>
-                <get dest="${test.resources.dir}/${test.audio.name}" skipexisting="true" src="${test.audio.url}"/>
-                <delete dir="${test.output.dir}"/>
-                <mkdir dir="${test.output.dir}"/>
-              </target>
-            </configuration>
-          </execution>
-        </executions>
-      </plugin>
-      <!-- Compiler Plugin -->
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-compiler-plugin</artifactId>
-        <version>3.16.0</version>
-        <executions>
-          <execution>
-            <id>default-testCompile</id>
-            <goals>
-              <goal>testCompile</goal>
-            </goals>
-            <phase>test-compile</phase>
-            <configuration>
-              <compilerArgs>
-                <arg>--add-modules</arg>
-                <arg>java.desktop</arg>
-                <arg>--add-reads</arg>
-                <arg>io.github.jvoiceproject.parakeet=java.desktop</arg>
-              </compilerArgs>
-            </configuration>
-          </execution>
-        </executions>
-      </plugin>
-      <!-- Surefire Plugin to configure env for tests -->
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-surefire-plugin</artifactId>
-        <version>3.6.1</version>
-        <configuration>
-          <argLine>--enable-native-access=io.github.jvoiceproject.parakeet
-            --add-modules java.desktop
-            --add-reads io.github.jvoiceproject.parakeet=java.desktop</argLine>
-          <forkCount>1</forkCount>
-          <reuseForks>true</reuseForks>
-          <environmentVariables>
-            <LC_NUMERIC>C</LC_NUMERIC>
-            <LC_ALL>C.UTF-8</LC_ALL>
-            <PARAKEET_MODEL>${test.resources.dir}/${test.model.name}</PARAKEET_MODEL>
-            <PARAKEET_STREAM_MODEL>${test.resources.dir}/${test.stream.model.name}</PARAKEET_STREAM_MODEL>
-            <PARAKEET_VAD_MODEL>${test.resources.dir}/${test.vad.model.name}</PARAKEET_VAD_MODEL>
-            <TEST_AUDIO>${test.resources.dir}/${test.audio.name}</TEST_AUDIO>
-            <EXPECTED_TEXT>${test.expected.text}</EXPECTED_TEXT>
-            <OUTPUT_DIR>${test.output.dir}</OUTPUT_DIR>
-          </environmentVariables>
-        </configuration>
-      </plugin>
-      <!-- Source Plugin to attach sources as JAR -->
+      <!-- Source & JavaDoc Plugins to attach sources and JavaDoc as JARs to every module -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-source-plugin</artifactId>
-        <version>3.4.0</version>
-        <executions>
-          <execution>
-            <id>attach-sources</id>
-            <goals>
-              <goal>jar-no-fork</goal>
-            </goals>
-          </execution>
-        </executions>
       </plugin>
-      <!-- JavaDoc Plugin to attach JavaDoc as JAR -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-javadoc-plugin</artifactId>
-        <version>3.12.0</version>
-        <configuration>
-          <doclint>all,-missing</doclint>
-          <additionalOptions>
-            <additionalOption>--enable-preview</additionalOption>
-          </additionalOptions>
-        </configuration>
-        <executions>
-          <execution>
-            <id>attach-javadocs</id>
-            <goals>
-              <goal>jar</goal>
-            </goals>
-          </execution>
-        </executions>
       </plugin>
       <!-- Enforcer Plugin -->
       <plugin>
@@ -229,6 +237,7 @@
         <artifactId>maven-release-plugin</artifactId>
         <version>3.3.1</version>
         <configuration>
+          <autoVersionSubmodules>true</autoVersionSubmodules>
           <pushChanges>false</pushChanges>
           <tagNameFormat>v@{project.version}</tagNameFormat>
           <preparationGoals>clean spotless:apply verify</preparationGoals>
