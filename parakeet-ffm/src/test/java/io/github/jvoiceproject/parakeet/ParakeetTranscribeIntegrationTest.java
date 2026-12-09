@@ -43,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 
 /**
  * Integration tests for Speech-to-Text transcription (offline, streaming, VAD-segmented).
@@ -51,6 +52,12 @@ import org.junit.jupiter.api.Test;
  */
 @Tag("transcribe")
 public class ParakeetTranscribeIntegrationTest extends ParakeetIntegrationTest {
+
+    /**
+     * The CPUs of the CI runners are slow, so CI only runs the basic offline transcription. These
+     * tests still run locally.
+     */
+    private static final String SLOW_ON_CI = "slow on the CPUs of CI runners";
 
     private static Path modelPath;
     private static Path streamModelPath;
@@ -90,6 +97,7 @@ public class ParakeetTranscribeIntegrationTest extends ParakeetIntegrationTest {
     }
 
     @Test
+    @DisabledIfEnvironmentVariable(named = "CI", matches = "true", disabledReason = SLOW_ON_CI)
     void offlineTranscriptionWithTimestamps() {
         try (ParakeetModel model = Parakeet.loadModel(modelPath)) {
             assertEquals(ModelKind.ASR, model.kind());
@@ -119,6 +127,7 @@ public class ParakeetTranscribeIntegrationTest extends ParakeetIntegrationTest {
     }
 
     @Test
+    @DisabledIfEnvironmentVariable(named = "CI", matches = "true", disabledReason = SLOW_ON_CI)
     void streamingTranscription() throws Exception {
         try (ParakeetModel model = Parakeet.loadModel(streamModelPath)) {
             assertEquals(ModelKind.ASR, model.kind());
@@ -150,6 +159,7 @@ public class ParakeetTranscribeIntegrationTest extends ParakeetIntegrationTest {
     }
 
     @Test
+    @DisabledIfEnvironmentVariable(named = "CI", matches = "true", disabledReason = SLOW_ON_CI)
     void transcribeWithVad() {
         try (ParakeetModel asr = Parakeet.loadModel(modelPath);
                 ParakeetModel vad = Parakeet.loadModel(vadModelPath)) {
@@ -162,6 +172,7 @@ public class ParakeetTranscribeIntegrationTest extends ParakeetIntegrationTest {
     }
 
     @Test
+    @DisabledIfEnvironmentVariable(named = "CI", matches = "true", disabledReason = SLOW_ON_CI)
     void concurrency() throws Exception {
         try (ParakeetModel model = Parakeet.loadModel(modelPath)) {
             int backends = model.setConcurrency(2, 1);
