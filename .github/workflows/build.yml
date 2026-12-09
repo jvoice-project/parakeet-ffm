@@ -72,7 +72,7 @@ jobs:
           else
             ./scripts/build_macos.sh ${{ matrix.arch }}
           fi
-          mv src/main/resources/io/github/jvoiceproject/parakeet/native/${{ matrix.target }}/*.dylib dist/lib/
+          mv parakeet-ffm/src/main/resources/io/github/jvoiceproject/parakeet/native/${{ matrix.target }}/*.dylib dist/lib/
       # --- Windows Build Logic ---
       - name: Build (Windows)
         if: runner.os == 'Windows'
@@ -82,7 +82,7 @@ jobs:
           .\scripts\build_win.cmd
           if (!(Test-Path dist)) { mkdir dist }
           if (!(Test-Path dist\lib)) { mkdir dist\lib }
-          move-item src\main\resources\io\github\jvoiceproject\parakeet\native\${{ matrix.target }}\*.dll .\dist\lib\
+          move-item parakeet-ffm\src\main\resources\io\github\jvoiceproject\parakeet\native\${{ matrix.target }}\*.dll .\dist\lib\
       # --- Upload Artifacts ---
       - name: Upload Library
         uses: actions/upload-artifact@v7
@@ -108,22 +108,15 @@ jobs:
           path: downloaded-artifacts
       - name: Setup resources
         run: |
-          mkdir -p \
-            src/main/resources/io/github/jvoiceproject/parakeet/native/linux-x86-64 \
-            src/main/resources/io/github/jvoiceproject/parakeet/native/linux-aarch64 \
-            src/main/resources/io/github/jvoiceproject/parakeet/native/macos-x86-64 \
-            src/main/resources/io/github/jvoiceproject/parakeet/native/macos-aarch64 \
-            src/main/resources/io/github/jvoiceproject/parakeet/native/windows-x86-64
-
-          cp downloaded-artifacts/linux-x86-64/* src/main/resources/io/github/jvoiceproject/parakeet/native/linux-x86-64/
-          cp downloaded-artifacts/linux-aarch64/* src/main/resources/io/github/jvoiceproject/parakeet/native/linux-aarch64/
-          cp downloaded-artifacts/macos-x86-64/* src/main/resources/io/github/jvoiceproject/parakeet/native/macos-x86-64/
-          cp downloaded-artifacts/macos-aarch64/* src/main/resources/io/github/jvoiceproject/parakeet/native/macos-aarch64/
-          cp downloaded-artifacts/windows-x86-64/* src/main/resources/io/github/jvoiceproject/parakeet/native/windows-x86-64/
+          CORE_DIR=parakeet-ffm/src/main/resources/io/github/jvoiceproject/parakeet/native
+          for target in linux-x86-64 linux-aarch64 macos-x86-64 macos-aarch64 windows-x86-64; do
+            mkdir -p $CORE_DIR/$target
+            cp downloaded-artifacts/$target/* $CORE_DIR/$target/
+          done
       - name: Bundle resources as tarball
         run: |
           mkdir -p dist
-          tar -cvf dist/resources.tar -C ./src/main/resources/ .
+          tar -cvf dist/resources.tar parakeet-ffm/src/main/resources
       - name: Upload resources tarball
         uses: actions/upload-artifact@v7
         with:
@@ -134,8 +127,8 @@ jobs:
       - name: Bundle JAR as tarball
         run: |
           mkdir -p dist/target
-          cp target/parakeet-ffm-*.jar dist/target/
-          rm -f dist/target/parakeet-ffm-*-sources.jar
+          cp parakeet-ffm/target/parakeet-ffm-*.jar dist/target/
+          rm -f dist/target/*-sources.jar
           tar -cvf dist/jar.tar -C dist/target/ .
       - name: Upload JAR tarball
         uses: actions/upload-artifact@v7
@@ -176,8 +169,7 @@ jobs:
       - name: Extract resources tarball
         shell: bash
         run: |
-          mkdir -p src/main/resources
-          tar -xvf dist/resources.tar -C ./src/main/resources/
+          tar -xvf dist/resources.tar
       - name: Run Maven Tests
         shell: bash
         run: |
@@ -211,8 +203,7 @@ jobs:
       - name: Extract resources tarball
         shell: bash
         run: |
-          mkdir -p src/main/resources
-          tar -xvf dist/resources.tar -C ./src/main/resources/
+          tar -xvf dist/resources.tar
       # Deploy
       - name: Set up Java & Maven Central Repository
         uses: actions/setup-java@v6.3.0
@@ -231,7 +222,7 @@ jobs:
         id: deploy
         run: |
           ./mvnw -B clean deploy -DskipTests -Pci-cd
-          VERSION=$(./mvnw help:evaluate -Dexpression=project.version -q -DforceStdout)
+          VERSION=$(./mvnw -N help:evaluate -Dexpression=project.version -q -DforceStdout)
 
           # Remove suffix like -SNAPSHOT
           PARAKEET_VERSION="${VERSION%%-*}"
@@ -256,6 +247,6 @@ jobs:
           generate_release_notes: true
           body: A FFM wrapper for parakeet.cpp v${{ steps.deploy.outputs.PARAKEET_VERSION }}, revision ${{ steps.deploy.outputs.REVISION }}
           files: |
-            target/parakeet-ffm-${{ steps.deploy.outputs.VERSION }}.jar
+            parakeet-ffm/target/parakeet-ffm-${{ steps.deploy.outputs.VERSION }}.jar
         env:
           GITHUB_TOKEN: ${{ github.token }}

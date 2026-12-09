@@ -197,7 +197,7 @@ git submodule update --init --recursive
 
 ### Building the Native Library Locally
 
-Compile `libparakeet` and install it into `src/main/resources/io/github/jvoiceproject/parakeet/native/`:
+Compile `libparakeet` and install it into `parakeet-ffm/src/main/resources/io/github/jvoiceproject/parakeet/native/`:
 
 - **Linux:** Run `./scripts/build_linux.sh`
 - **macOS:** Run `./scripts/build_macos.sh`
@@ -235,4 +235,4 @@ Maven will automatically download the test models and test audio during `generat
 ## License
 
 This project is licensed under the [Apache License, Version 2.0](LICENSE).
-Third-party notices and licenses are listed in the [NOTICE](NOTICE) file.
+Third-party notices and licenses are listed in the [NOTICE](parakeet-ffm/NOTICE) file.
