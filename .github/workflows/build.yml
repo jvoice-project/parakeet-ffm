@@ -173,20 +173,22 @@ jobs:
         shell: bash
         run: |
           tar -xvf dist/resources.tar
+      - name: Generate German locale (Linux)
+        if: runner.os == 'Linux'
+        # Needed by ParakeetVadIntegrationTest#vadWithGermanLocale, which is skipped without it
+        run: sudo locale-gen de_DE.UTF-8
       - name: Run Maven Tests
         shell: bash
         run: |
           COMMON_OPTS="-B"
 
-          if [[ "${{ runner.os }}" == "Windows" ]]; then
-            echo "Running unit, native loading, and VAD integration tests on Windows (skipping heavy transcribe tests)"
-            ./mvnw $COMMON_OPTS -DexcludedGroups=transcribe test
-          elif [[ "${{ runner.os }}" == "macOS" && "${{ matrix.arch }}" == "x86_64" ]]; then
+          # Expensive transcription tests skip themselves when CI=true
+          if [[ "${{ runner.os }}" == "macOS" && "${{ matrix.arch }}" == "x86_64" ]]; then
             JVM_ARCH=$("$JAVA_HOME/bin/java" -XshowSettings:properties -version 2>&1 | awk '/os.arch =/ {print $3}')
             echo "JVM architecture: $JVM_ARCH"
             [[ "$JVM_ARCH" == "x86_64" ]]
-            echo "Running unit, native loading, and VAD integration tests on an x64 JVM under Rosetta (skipping heavy transcribe tests)"
-            ./mvnw $COMMON_OPTS -DexcludedGroups=transcribe test
+            echo "Running tests on an x64 JVM under Rosetta"
+            ./mvnw $COMMON_OPTS test
           elif [[ "${{ runner.os }}" == "macOS" ]]; then
             echo "Running all tests on the CPU (Metal on the runner's paravirtualized GPU is slow)"
             PARAKEET_DEVICE=cpu ./mvnw $COMMON_OPTS test
