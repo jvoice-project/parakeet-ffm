@@ -67,12 +67,13 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           mkdir -p dist/lib
-          if [ "${{ matrix.arch }}" = "x86_64" ]; then
-            arch -x86_64 ./scripts/build_macos.sh x86_64
-          else
-            ./scripts/build_macos.sh ${{ matrix.arch }}
-          fi
-          mv parakeet-ffm/src/main/resources/io/github/jvoiceproject/parakeet/native/${{ matrix.target }}/*.dylib dist/lib/
+          # Apple clang targets x86_64 natively on the arm64 runner, so no Rosetta is needed to build
+          ./scripts/build_macos.sh ${{ matrix.arch }}
+          LIB=parakeet-ffm/src/main/resources/io/github/jvoiceproject/parakeet/native/${{ matrix.target }}/libparakeet.dylib
+          EXPECTED_ARCH=${{ matrix.arch == 'aarch64' && 'arm64' || matrix.arch }}
+          echo "Architectures of $LIB: $(lipo -archs "$LIB") (expected: $EXPECTED_ARCH)"
+          [ "$(lipo -archs "$LIB")" = "$EXPECTED_ARCH" ]
+          mv "$LIB" dist/lib/
       # --- Windows Build Logic ---
       - name: Build (Windows)
         if: runner.os == 'Windows'
@@ -160,6 +161,8 @@ jobs:
         with:
           distribution: ${{ env.JAVA_DISTRO }}
           java-version: ${{ env.JAVA_VERSION }}
+          # Test the macOS x86_64 library with an x64 JVM running under Rosetta
+          architecture: ${{ matrix.target == 'macos-x86-64' && 'x64' || '' }}
           cache: maven
           problem-matcher: true
       - uses: actions/download-artifact@v8
@@ -179,8 +182,17 @@ jobs:
             echo "Running unit, native loading, and VAD integration tests on Windows (skipping heavy transcribe tests)"
             ./mvnw $COMMON_OPTS -DexcludedGroups=transcribe test
           elif [[ "${{ runner.os }}" == "macOS" && "${{ matrix.arch }}" == "x86_64" ]]; then
-            echo "Running tests via Rosetta for x86_64"
-            arch -x86_64 ./mvnw $COMMON_OPTS test
+            JVM_ARCH=$("$JAVA_HOME/bin/java" -XshowSettings:properties -version 2>&1 | awk '/os.arch =/ {print $3}')
+            echo "JVM architecture: $JVM_ARCH"
+            [[ "$JVM_ARCH" == "x86_64" ]]
+            echo "Running unit, native loading, and VAD integration tests on an x64 JVM under Rosetta (skipping heavy transcribe tests)"
+            ./mvnw $COMMON_OPTS -DexcludedGroups=transcribe test
+          elif [[ "${{ runner.os }}" == "macOS" ]]; then
+            echo "Running all tests on the CPU (Metal on the runner's paravirtualized GPU is slow)"
+            PARAKEET_DEVICE=cpu ./mvnw $COMMON_OPTS test
+            echo "Running a transcription smoke test on Metal"
+            ./mvnw $COMMON_OPTS -pl parakeet-ffm test -Dtest='ParakeetTranscribeIntegrationTest#offlineTranscription' | tee metal-test.log
+            grep -q 'using device: MTL' metal-test.log
           else
             ./mvnw $COMMON_OPTS test
           fi
