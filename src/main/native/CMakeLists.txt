@@ -25,6 +25,38 @@ if(NOT patch_result EQUAL 0)
     message(FATAL_ERROR "Failed to apply patch to parakeet source")
 endif()
 
+# Apply parakeet.cpp's in-tree ggml patches. parakeet.cpp applies them with
+# scripts/apply_ggml_patches.sh, which requires third_party/ggml to be a git repository
+# and only warns on failure. As the copy above excludes .git, make the copied ggml a
+# git repository and apply the patches here, failing the build if one does not apply.
+# The upstream script then skips them as already applied.
+find_package(Git REQUIRED)
+set(GGML_SRC_DIR "${PARAKEET_SRC_DIR}/third_party/ggml")
+execute_process(
+    COMMAND "${GIT_EXECUTABLE}" init -q
+    WORKING_DIRECTORY "${GGML_SRC_DIR}"
+    RESULT_VARIABLE git_init_result
+)
+if(NOT git_init_result EQUAL 0)
+    message(FATAL_ERROR "Failed to initialize git repository in ${GGML_SRC_DIR}")
+endif()
+
+file(GLOB GGML_PATCHES "${PARAKEET_SRC_DIR}/third_party/ggml-patches/*.patch")
+list(SORT GGML_PATCHES)
+foreach(ggml_patch IN LISTS GGML_PATCHES)
+    get_filename_component(ggml_patch_name "${ggml_patch}" NAME)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" apply --ignore-whitespace "${ggml_patch}"
+        WORKING_DIRECTORY "${GGML_SRC_DIR}"
+        RESULT_VARIABLE ggml_patch_result
+        ERROR_VARIABLE ggml_patch_error
+    )
+    if(NOT ggml_patch_result EQUAL 0)
+        message(FATAL_ERROR "Failed to apply ggml patch ${ggml_patch_name}: ${ggml_patch_error}")
+    endif()
+    message(STATUS "Applied ggml patch ${ggml_patch_name}")
+endforeach()
+
 option(PARAKEET_GGML_CUDA   "Forward GGML_CUDA" OFF)
 option(PARAKEET_GGML_VULKAN "Forward GGML_VULKAN" OFF)
 option(PARAKEET_GGML_HIP    "Forward GGML_HIP (ROCm)" OFF)
