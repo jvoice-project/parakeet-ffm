@@ -235,4 +235,4 @@ Maven will automatically download the test models and test audio during `generat
 ## License
 
 This project is licensed under the [Apache License, Version 2.0](LICENSE).
-Third-party notices and licenses are listed in the [NOTICE](NOTICE) file.
+Third-party notices and licenses are listed in the [NOTICE](parakeet-ffm/NOTICE) file.
