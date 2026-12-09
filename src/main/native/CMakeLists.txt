@@ -110,6 +110,37 @@ if(NOT WIN32 AND NOT APPLE)
     )
 endif()
 
+# macOS symbol isolation: only export the parakeet_* C API
+if(APPLE)
+    list(APPEND PARAKEET_CMAKE_ARGS
+        "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/parakeet.exports"
+    )
+endif()
+
+# Windows symbol isolation: only export the parakeet_* C API, which parakeet.cpp's headers
+# declare without __declspec(dllexport). Generate a module-definition file from the headers;
+# parakeet.patch disables parakeet.cpp's WINDOWS_EXPORT_ALL_SYMBOLS.
+if(WIN32)
+    set(PARAKEET_EXPORTS "")
+    foreach(header parakeet.h parakeet_capi.h)
+        file(READ "${PARAKEET_SRC_DIR}/include/${header}" header_content)
+        string(REGEX MATCHALL "parakeet_[A-Za-z0-9_]+[ ]*\\(" header_functions "${header_content}")
+        list(APPEND PARAKEET_EXPORTS ${header_functions})
+    endforeach()
+    list(TRANSFORM PARAKEET_EXPORTS REPLACE "[ ]*\\($" "")
+    list(REMOVE_DUPLICATES PARAKEET_EXPORTS)
+    list(SORT PARAKEET_EXPORTS)
+    list(LENGTH PARAKEET_EXPORTS PARAKEET_EXPORTS_COUNT)
+    list(JOIN PARAKEET_EXPORTS "\n    " PARAKEET_EXPORTS_LINES)
+    set(PARAKEET_DEF_FILE "${CMAKE_CURRENT_BINARY_DIR}/parakeet.def")
+    file(WRITE "${PARAKEET_DEF_FILE}" "EXPORTS\n    ${PARAKEET_EXPORTS_LINES}\n")
+    message(STATUS "Exporting ${PARAKEET_EXPORTS_COUNT} parakeet_* functions via ${PARAKEET_DEF_FILE}")
+
+    list(APPEND PARAKEET_CMAKE_ARGS
+        "-DCMAKE_SHARED_LINKER_FLAGS=/DEF:${PARAKEET_DEF_FILE}"
+    )
+endif()
+
 ExternalProject_Add(parakeet_cpp
     SOURCE_DIR     "${PARAKEET_SRC_DIR}"
     CMAKE_ARGS     ${PARAKEET_CMAKE_ARGS}
