@@ -82,7 +82,8 @@ You can build the native library using the provided build scripts or directly vi
 
 ### Linux
 
-The helper script `./scripts/build_linux.sh` automatically detects the architecture, initializes submodules, and installs the output into `parakeet-ffm/src/main/resources/io/github/jvoiceproject/parakeet/native/linux-<arch>/`:
+The helper script `./scripts/build_linux.sh` automatically detects the architecture, initializes submodules, and installs the output into `parakeet-ffm/src/main/resources/io/github/jvoiceproject/parakeet/native/linux-<arch>/`.
+With `VARIANT=vulkan`, it builds with the Vulkan backend and installs into the `parakeet-ffm-vulkan` add-on at `parakeet-ffm-vulkan/src/main/resources/io/github/jvoiceproject/parakeet/vulkan/native/linux-<arch>/`:
 
 ```bash
 # CPU build (portable):
@@ -91,7 +92,10 @@ The helper script `./scripts/build_linux.sh` automatically detects the architect
 # CPU build optimized for current host CPU:
 ./scripts/build_linux.sh x86_64 -DGGML_NATIVE=ON
 
-# Vulkan build:
+# Vulkan build for the parakeet-ffm-vulkan add-on:
+VARIANT=vulkan ./scripts/build_linux.sh x86_64
+
+# Vulkan build replacing the bundled CPU library:
 ./scripts/build_linux.sh x86_64 -DPARAKEET_GGML_VULKAN=ON
 
 # CUDA build:
@@ -196,6 +200,18 @@ tasks.withType(JavaExec).configureEach {
 ```
 
 ---
+
+## Runtime Library Selection & Fallback
+
+`parakeet-ffm` loads the first native library that links successfully, in this order:
+
+1. The library given by `-Dparakeet.library.path` (no fallback if it fails to load).
+1. The libraries bundled by add-ons on the class or module path, e.g. `parakeet-ffm-vulkan`.
+1. The CPU (and on Apple Silicon Metal) library bundled with `parakeet-ffm`.
+
+A library fails to link e.g. if a system dependency such as `libvulkan.so.1` is missing or the GLIBC version is too old; a warning is logged and the next library is tried.
+Use `-Dparakeet.backend=cpu` or `-Dparakeet.backend=vulkan` to force a specific library without fallback.
+`Parakeet.nativeBackend()` returns the backend of the loaded library.
 
 ## Runtime Device Selection & Fallback
 

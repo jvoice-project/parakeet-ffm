@@ -22,6 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
+      test-matrix: ${{ steps.set-matrix.outputs.test-matrix }}
     steps:
       - id: set-matrix
         run: |
@@ -32,10 +33,14 @@ jobs:
               {"os": "ubuntu-24.04-arm", "arch": "aarch64", "platform": "linux/arm64", "target": "linux-aarch64"},
               {"os": "macos-15", "arch": "x86_64", "target": "macos-x86-64"},
               {"os": "macos-15", "arch": "aarch64", "target": "macos-aarch64"},
-              {"os": "windows-latest", "arch": "x86_64", "target": "windows-x86-64"}
+              {"os": "windows-latest", "arch": "x86_64", "target": "windows-x86-64"},
+              {"os": "ubuntu-24.04", "arch": "x86_64", "platform": "linux/amd64", "target": "linux-x86-64-vulkan", "variant": "vulkan"},
+              {"os": "ubuntu-24.04-arm", "arch": "aarch64", "platform": "linux/arm64", "target": "linux-aarch64-vulkan", "variant": "vulkan"}
             ]
           }'
           echo "matrix=$(echo $MATRIX_JSON | jq -c .)" >> $GITHUB_OUTPUT
+          # Tests run once per platform (with all variants on the classpath), so skip the variant entries
+          echo "test-matrix=$(echo $MATRIX_JSON | jq -c '{include: [.include[] | select(.variant == null)]}')" >> $GITHUB_OUTPUT
 
   build-lib:
     name: Build Library (${{ matrix.target }})
@@ -60,7 +65,7 @@ jobs:
             --platform ${{ matrix.platform }} \
             --target export \
             --output type=local,dest=dist/lib/ \
-            --file scripts/Dockerfile \
+            --file ${{ matrix.variant && format('scripts/Dockerfile.{0}', matrix.variant) || 'scripts/Dockerfile' }} \
             .
       # --- macOS Build Logic ---
       - name: Build (macOS)
@@ -114,10 +119,16 @@ jobs:
             mkdir -p $CORE_DIR/$target
             cp downloaded-artifacts/$target/* $CORE_DIR/$target/
           done
+
+          VULKAN_DIR=parakeet-ffm-vulkan/src/main/resources/io/github/jvoiceproject/parakeet/vulkan/native
+          for target in linux-x86-64 linux-aarch64; do
+            mkdir -p $VULKAN_DIR/$target
+            cp downloaded-artifacts/$target-vulkan/* $VULKAN_DIR/$target/
+          done
       - name: Bundle resources as tarball
         run: |
           mkdir -p dist
-          tar -cvf dist/resources.tar parakeet-ffm/src/main/resources
+          tar -cvf dist/resources.tar parakeet-ffm/src/main/resources parakeet-ffm-vulkan/src/main/resources
       - name: Upload resources tarball
         uses: actions/upload-artifact@v7
         with:
@@ -128,7 +139,7 @@ jobs:
       - name: Bundle JAR as tarball
         run: |
           mkdir -p dist/target
-          cp parakeet-ffm/target/parakeet-ffm-*.jar dist/target/
+          cp parakeet-ffm/target/parakeet-ffm-*.jar parakeet-ffm-vulkan/target/parakeet-ffm-vulkan-*.jar dist/target/
           rm -f dist/target/*-sources.jar
           tar -cvf dist/jar.tar -C dist/target/ .
       - name: Upload JAR tarball
@@ -144,7 +155,7 @@ jobs:
     needs: [setup-matrix, build-maven]
     strategy:
       fail-fast: false
-      matrix: ${{ fromJson(needs.setup-matrix.outputs.matrix) }}
+      matrix: ${{ fromJson(needs.setup-matrix.outputs.test-matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -177,6 +188,9 @@ jobs:
         if: runner.os == 'Linux'
         # Needed by ParakeetVadIntegrationTest#vadWithGermanLocale, which is skipped without it
         run: sudo locale-gen de_DE.UTF-8
+      - name: Install Vulkan loader (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1
       - name: Run Maven Tests
         shell: bash
         run: |
@@ -262,5 +276,6 @@ jobs:
           body: A FFM wrapper for parakeet.cpp v${{ steps.deploy.outputs.PARAKEET_VERSION }}, revision ${{ steps.deploy.outputs.REVISION }}
           files: |
             parakeet-ffm/target/parakeet-ffm-${{ steps.deploy.outputs.VERSION }}.jar
+            parakeet-ffm-vulkan/target/parakeet-ffm-vulkan-${{ steps.deploy.outputs.VERSION }}.jar
         env:
           GITHUB_TOKEN: ${{ github.token }}

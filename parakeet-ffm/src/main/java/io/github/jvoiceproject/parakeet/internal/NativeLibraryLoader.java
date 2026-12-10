@@ -19,6 +19,8 @@
  */
 package io.github.jvoiceproject.parakeet.internal;
 
+import io.github.jvoiceproject.parakeet.spi.NativeLibraryProvider;
+
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -27,31 +29,207 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.SymbolLookup;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
+import java.util.ServiceConfigurationError;
+import java.util.ServiceLoader;
+import java.util.stream.Collectors;
 
 /**
  * Loads and provides the native {@link ParakeetBinding} instance using Java FFM.
  *
+ * <p>The library is resolved in the following order:
+ *
+ * <ol>
+ *   <li>The file or directory given by the {@value #LIBRARY_PATH_PROPERTY} system property.
+ *   <li>The libraries bundled by {@link NativeLibraryProvider}s (add-on artifacts such as
+ *       parakeet-ffm-vulkan) and the CPU library bundled with parakeet-ffm, in descending priority.
+ *       If a library fails to link, the next one is tried, unless a backend has been forced with
+ *       the {@value #BACKEND_PROPERTY} system property.
+ * </ol>
+ *
  * @author Florian Hotze - Initial contribution
  */
 public final class NativeLibraryLoader {
-    private static final String PLATFORM_RESOURCE_PATH_PATTERN =
-            "/io/github/jvoiceproject/parakeet/native/%s-%s/%sparakeet%s";
+    /** System property pointing to a custom native library file or its directory. */
+    public static final String LIBRARY_PATH_PROPERTY = "parakeet.library.path";
+
+    /** System property forcing a specific backend, e.g. {@code cpu} or {@code vulkan}. */
+    public static final String BACKEND_PROPERTY = "parakeet.backend";
+
+    /** Value of {@value #BACKEND_PROPERTY} selecting the best available backend (default). */
+    public static final String AUTO_BACKEND = "auto";
+
+    /** Backend name reported for a library loaded from {@value #LIBRARY_PATH_PROPERTY}. */
+    public static final String CUSTOM_BACKEND = "custom";
+
+    private static final System.Logger LOGGER =
+            System.getLogger(NativeLibraryLoader.class.getName());
+
+    /**
+     * A loaded native library.
+     *
+     * @param binding the binding to the loaded library
+     * @param backend the backend name of the loaded library, e.g. {@code cpu} or {@code vulkan}
+     * @param path the path the library was loaded from
+     */
+    public record LoadedLibrary(ParakeetBinding binding, String backend, Path path) {}
 
     private NativeLibraryLoader() {}
 
     /**
      * Load the native library.
      *
-     * @return the loaded native library binding
+     * @return the loaded native library
      * @throws IOException if the library cannot be located or extracted
      * @throws UnsupportedOperationException if the operating system or architecture is not
      *     supported
      * @throws LinkageError if the library cannot be loaded (linked) correctly
      */
-    public static ParakeetBinding load()
+    public static LoadedLibrary load()
             throws IOException, UnsupportedOperationException, LinkageError {
-        Path libraryPath = locateLibrary();
+        Path customPath = locateCustomLibrary();
+        if (customPath != null) {
+            return new LoadedLibrary(link(customPath), CUSTOM_BACKEND, customPath);
+        }
+        String backend =
+                System.getProperty(BACKEND_PROPERTY, AUTO_BACKEND).trim().toLowerCase(Locale.ROOT);
+        return load(discoverProviders(), backend.isEmpty() ? AUTO_BACKEND : backend);
+    }
+
+    /**
+     * Loads the native library from the given providers.
+     *
+     * @param providers the available providers
+     * @param backend the requested backend name (lower case), or {@value #AUTO_BACKEND}
+     * @return the loaded native library
+     * @throws IOException if no library can be located or extracted
+     * @throws UnsupportedOperationException if the operating system or architecture is not
+     *     supported
+     * @throws LinkageError if no library can be loaded (linked) correctly
+     */
+    static LoadedLibrary load(List<NativeLibraryProvider> providers, String backend)
+            throws IOException, UnsupportedOperationException, LinkageError {
+        String platform = getPlatform();
+        String libraryFileName = getLibraryFileName();
+        boolean auto = AUTO_BACKEND.equals(backend);
+
+        List<NativeLibraryProvider> candidates =
+                providers.stream()
+                        .filter(p -> auto || p.backend().equalsIgnoreCase(backend))
+                        .sorted(Comparator.comparingInt(NativeLibraryProvider::priority).reversed())
+                        .toList();
+        if (candidates.isEmpty()) {
+            throw new IOException(
+                    "Native backend '"
+                            + backend
+                            + "' was requested with -D"
+                            + BACKEND_PROPERTY
+                            + ", but no provider for it is available (available: "
+                            + backendNames(providers)
+                            + "). Add the parakeet-ffm-"
+                            + backend
+                            + " artifact to the class or module path.");
+        }
+
+        Throwable failure = null;
+        for (NativeLibraryProvider provider : candidates) {
+            try {
+                LoadedLibrary library = tryLoad(provider, platform, libraryFileName);
+                if (library != null) {
+                    LOGGER.log(
+                            System.Logger.Level.DEBUG,
+                            "Loaded {0} parakeet native library from {1}",
+                            library.backend(),
+                            library.path());
+                    return library;
+                }
+                LOGGER.log(
+                        System.Logger.Level.DEBUG,
+                        "{0} bundles no parakeet native library for {1}",
+                        provider,
+                        platform);
+            } catch (IOException | LinkageError e) {
+                if (!auto) {
+                    throw e;
+                }
+                LOGGER.log(
+                        System.Logger.Level.WARNING,
+                        "Failed to load the {0} parakeet native library, trying the next"
+                                + " backend: {1}",
+                        provider.backend(),
+                        e.getMessage());
+                if (failure != null) {
+                    e.addSuppressed(failure);
+                }
+                failure = e;
+            }
+        }
+
+        if (failure instanceof IOException ioe) {
+            throw ioe;
+        } else if (failure instanceof LinkageError le) {
+            throw le;
+        }
+        if (auto) {
+            throw new FileNotFoundException(
+                    "Bundled native library not found on classpath: "
+                            + BundledLibraryProvider.resourcePath(platform, libraryFileName)
+                            + "\n"
+                            + "Build the native library first or specify -D"
+                            + LIBRARY_PATH_PROPERTY
+                            + "=...");
+        }
+        throw new FileNotFoundException(
+                "The "
+                        + backend
+                        + " backend requested with -D"
+                        + BACKEND_PROPERTY
+                        + " bundles no native library for "
+                        + platform);
+    }
+
+    /**
+     * Extracts and links the library bundled by the given provider.
+     *
+     * @return the loaded library, or {@code null} if the provider bundles no library for the
+     *     platform
+     */
+    private static LoadedLibrary tryLoad(
+            NativeLibraryProvider provider, String platform, String libraryFileName)
+            throws IOException, LinkageError {
+        Path extracted;
+        try (InputStream is = provider.openLibrary(platform, libraryFileName)) {
+            if (is == null) {
+                return null;
+            }
+            extracted = extract(is, getLibraryExtension());
+        }
+        try {
+            return new LoadedLibrary(
+                    link(extracted), provider.backend().toLowerCase(Locale.ROOT), extracted);
+        } catch (IOException | LinkageError e) {
+            try {
+                Files.deleteIfExists(extracted);
+            } catch (IOException ignored) {
+                // still deleted on exit; on Windows a loaded library cannot be deleted
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * Links the native library at the given path and validates its ABI version.
+     *
+     * @param libraryPath the path to the native library
+     * @return the binding to the linked library
+     * @throws IOException if the library cannot be loaded
+     * @throws LinkageError if the library cannot be linked or its ABI version does not match
+     */
+    static ParakeetBinding link(Path libraryPath) throws IOException, LinkageError {
         try {
             SymbolLookup lookup = SymbolLookup.libraryLookup(libraryPath, Arena.global());
             ParakeetBinding binding = new FfmParakeetBinding(lookup);
@@ -96,96 +274,105 @@ public final class NativeLibraryLoader {
     }
 
     /**
-     * Locates the native library.
+     * Locates the native library given by the {@value #LIBRARY_PATH_PROPERTY} system property.
      *
-     * @return the path to the native library
-     * @throws IOException if the library cannot be located/found
-     * @throws UnsupportedOperationException if the operating system or architecture is not
-     *     supported
+     * @return the path to the native library, or {@code null} if not set or not found
      */
-    private static Path locateLibrary() throws IOException, UnsupportedOperationException {
-        String customPath = System.getProperty("parakeet.library.path");
-        if (customPath != null) {
-            Path p = Path.of(customPath);
-            if (Files.isRegularFile(p)) {
-                return p.toAbsolutePath();
-            }
-            if (Files.isDirectory(p)) {
-                String libFileName = getLibraryFileName();
-                Path direct = p.resolve(libFileName);
-                if (Files.isRegularFile(direct)) {
-                    return direct.toAbsolutePath();
-                }
+    private static Path locateCustomLibrary() {
+        String customPath = System.getProperty(LIBRARY_PATH_PROPERTY);
+        if (customPath == null) {
+            return null;
+        }
+        Path p = Path.of(customPath);
+        if (Files.isRegularFile(p)) {
+            return p.toAbsolutePath();
+        }
+        if (Files.isDirectory(p)) {
+            Path direct = p.resolve(getLibraryFileName());
+            if (Files.isRegularFile(direct)) {
+                return direct.toAbsolutePath();
             }
         }
-
-        return extractFromResources();
+        LOGGER.log(
+                System.Logger.Level.WARNING,
+                "No parakeet native library found at -D{0}={1}, using the bundled libraries",
+                LIBRARY_PATH_PROPERTY,
+                customPath);
+        return null;
     }
 
     /**
-     * Extracts the native library from the resources.
+     * Discovers the available native library providers: the bundled CPU library and all {@link
+     * NativeLibraryProvider} services.
      *
-     * @return the path to the extracted native library
-     * @throws IOException if the library cannot be extracted
-     * @throws UnsupportedOperationException if the operating system or architecture is not
-     *     supported
+     * @return the providers
      */
-    static Path extractFromResources() throws IOException, UnsupportedOperationException {
-        return extractFromResources(getPlatformResourcePath(), getLibraryExtension());
+    private static List<NativeLibraryProvider> discoverProviders() {
+        List<NativeLibraryProvider> providers = new ArrayList<>();
+        providers.add(new BundledLibraryProvider());
+        Iterator<NativeLibraryProvider> it =
+                ServiceLoader.load(
+                                NativeLibraryProvider.class,
+                                NativeLibraryLoader.class.getClassLoader())
+                        .iterator();
+        while (true) {
+            try {
+                if (!it.hasNext()) {
+                    break;
+                }
+                providers.add(it.next());
+            } catch (ServiceConfigurationError e) {
+                LOGGER.log(
+                        System.Logger.Level.WARNING,
+                        "Ignoring invalid parakeet native library provider: " + e.getMessage(),
+                        e);
+            }
+        }
+        return providers;
+    }
+
+    private static String backendNames(List<NativeLibraryProvider> providers) {
+        return providers.stream()
+                .map(p -> p.backend().toLowerCase(Locale.ROOT))
+                .distinct()
+                .collect(Collectors.joining(", "));
     }
 
     /**
-     * Extracts a resource from the classpath to a temporary file.
+     * Extracts a library stream to a temporary file.
      *
-     * @param resourcePath the path to the resource on the classpath
+     * @param is the library stream
      * @param extension the file extension for the temporary file
      * @return the path to the extracted file
-     * @throws IOException if the resource cannot be located or extracted
+     * @throws IOException if the library cannot be extracted
      */
-    static Path extractFromResources(String resourcePath, String extension) throws IOException {
-        try (InputStream is = NativeLibraryLoader.class.getResourceAsStream(resourcePath)) {
-            if (is == null) {
-                throw new FileNotFoundException(
-                        "Bundled native library not found on classpath: "
-                                + resourcePath
-                                + "\n"
-                                + "Build the native library first or specify"
-                                + " -Dparakeet.library.path=...");
-            }
-
-            Path target = Files.createTempFile("parakeet-", extension);
-            try (OutputStream os = Files.newOutputStream(target)) {
-                is.transferTo(os);
-            }
-
-            target.toFile().deleteOnExit();
-            return target.toAbsolutePath();
+    private static Path extract(InputStream is, String extension) throws IOException {
+        Path target = Files.createTempFile("parakeet-", extension);
+        try (OutputStream os = Files.newOutputStream(target)) {
+            is.transferTo(os);
         }
+        target.toFile().deleteOnExit();
+        return target.toAbsolutePath();
     }
 
     /**
-     * Gets the platform-specific resource path for the native library.
+     * Gets the platform identifier for the current operating system and architecture.
      *
-     * @return the platform-specific resource path
+     * @return the platform identifier, e.g. {@code linux-x86-64}
      * @throws UnsupportedOperationException if the operating system or architecture is not
      *     supported
      */
-    private static String getPlatformResourcePath() throws UnsupportedOperationException {
+    static String getPlatform() throws UnsupportedOperationException {
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
 
         String osPrefix;
-        String libPrefix;
-
         if (os.contains("nux") || os.contains("nix") || os.contains("aix")) {
             osPrefix = "linux";
-            libPrefix = "lib";
         } else if (os.contains("mac") || os.contains("darwin")) {
             osPrefix = "macos";
-            libPrefix = "lib";
         } else if (os.contains("win")) {
             osPrefix = "windows";
-            libPrefix = "";
         } else {
             throw new UnsupportedOperationException("Unsupported operating system: " + os);
         }
@@ -199,11 +386,10 @@ public final class NativeLibraryLoader {
             throw new UnsupportedOperationException("Unsupported architecture: " + arch);
         }
 
-        return PLATFORM_RESOURCE_PATH_PATTERN.formatted(
-                osPrefix, archSuffix, libPrefix, getLibraryExtension());
+        return osPrefix + "-" + archSuffix;
     }
 
-    private static String getLibraryFileName() {
+    static String getLibraryFileName() {
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         String prefix = os.contains("win") ? "" : "lib";
         return prefix + "parakeet" + getLibraryExtension();

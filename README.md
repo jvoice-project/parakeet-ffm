@@ -25,6 +25,8 @@ The library aims to support the following platforms:
 The bundled JAR includes the self-contained `libparakeet` shared library.
 `parakeet-ffm` automatically extracts and links the library for the current platform.
 
+GPU acceleration with Vulkan (AMD, Intel & NVIDIA GPUs) is available for Linux x86_64 / arm64 (GLIBC >= 2.38) through the optional [`parakeet-ffm-vulkan`](#vulkan-gpu-acceleration-linux) add-on.
+
 ## Usage
 
 The package is distributed through [Maven Central](https://central.sonatype.com/artifact/io.github.jvoice-project/parakeet-ffm):
@@ -89,6 +91,29 @@ To import the public key:
 ```shell
 gpg --keyserver keys.openpgp.org --recv-keys 047A5F7D27B9F2408F31EB6D577886B2F4A44CB7
 ```
+
+### Vulkan GPU Acceleration (Linux)
+
+To run inference on AMD, Intel or NVIDIA GPUs through Vulkan, add the `parakeet-ffm-vulkan` add-on next to `parakeet-ffm`:
+
+```xml
+<dependency>
+    <groupId>io.github.jvoice-project</groupId>
+    <artifactId>parakeet-ffm-vulkan</artifactId>
+    <!-- use the same version as parakeet-ffm -->
+    <version>$version</version>
+</dependency>
+```
+
+The add-on bundles a `libparakeet` built with the ggml Vulkan backend for Linux x86_64 / arm64.
+It requires GLIBC >= 2.38 (e.g. Ubuntu 24.04, Debian 13, Fedora 39) and the Vulkan loader `libvulkan.so.1` (`libvulkan1` on Debian / Ubuntu, `vulkan-loader` on Fedora) with a Vulkan driver for your GPU.
+
+`parakeet-ffm` prefers the Vulkan library when the add-on is on the class or module path, and falls back to its bundled CPU library if the Vulkan library cannot be loaded.
+If no Vulkan GPU is found at runtime, the Vulkan library runs on the CPU.
+`Parakeet.nativeBackend()` returns the loaded library variant (`vulkan` or `cpu`).
+
+Use the `parakeet.backend` system property to force a library variant without fallback, e.g. `-Dparakeet.backend=cpu`.
+parakeet.cpp uses the first Vulkan device by default; set the `PARAKEET_DEVICE` environment variable (e.g. `PARAKEET_DEVICE=Vulkan1`) to select another GPU, e.g. a discrete GPU next to an integrated one.
 
 ## Examples
 
@@ -203,6 +228,10 @@ Compile `libparakeet` and install it into `parakeet-ffm/src/main/resources/io/gi
 - **macOS:** Run `./scripts/build_macos.sh`
 - **Windows:** Run `.\scripts\build_win.cmd`
 
+Compile the Vulkan variant and install it into the `parakeet-ffm-vulkan` add-on:
+
+- **Linux:** Run `VARIANT=vulkan ./scripts/build_linux.sh`
+
 For building with specific hardware acceleration backends (CUDA, Vulkan, Metal) and detailed configuration options, see [BUILD.md](BUILD.md).
 
 ### Building with Docker (Multi-Architecture)
@@ -213,9 +242,15 @@ To build portable Linux libraries (`amd64`, `arm64`) with GLIBC 2.31 compatibili
 ./scripts/build_linux-all.sh
 ```
 
+To build the Vulkan variant (`amd64`, `arm64`) on Ubuntu 24.04 with GLIBC 2.38 compatibility:
+
+```shell
+VARIANT=vulkan ./scripts/build_linux-all.sh
+```
+
 ### Using a Custom Native Library
 
-By default, `parakeet-ffm` checks `parakeet.library.path` (or `jna.library.path`) before falling back to the bundled resources.
+By default, `parakeet-ffm` checks `parakeet.library.path` before falling back to the bundled libraries.
 To test or benchmark against a custom build (e.g., compiled with `-march=native` or CUDA):
 
 ```shell
