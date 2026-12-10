@@ -97,44 +97,70 @@ if(MSVC)
     list(APPEND PARAKEET_CMAKE_ARGS -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded)
 endif()
 
-# Linux symbol isolation and static compile time linkage for libgcc & libstdc++
-if(NOT WIN32 AND NOT APPLE)
-    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/parakeet.version")
-        message(FATAL_ERROR "Missing parakeet linker version script")
+# Symbol isolation: only export the C API symbols matching the glob patterns in parakeet.exports,
+# translated into each platform linker's format
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/parakeet.exports" PARAKEET_EXPORT_PATTERNS REGEX "^[^#]")
+list(TRANSFORM PARAKEET_EXPORT_PATTERNS STRIP)
+list(FILTER PARAKEET_EXPORT_PATTERNS EXCLUDE REGEX "^$")
+if(NOT PARAKEET_EXPORT_PATTERNS)
+    message(FATAL_ERROR "No export patterns in parakeet.exports")
+endif()
+foreach(pattern ${PARAKEET_EXPORT_PATTERNS})
+    if(NOT pattern MATCHES "^[A-Za-z0-9_*]+$")
+        message(FATAL_ERROR "Invalid export pattern in parakeet.exports: ${pattern}")
     endif()
+endforeach()
 
-    set(PARAKEET_LINKER_FLAGS "-static-libgcc -static-libstdc++ -Wl,--exclude-libs,ALL -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/parakeet.version")
+# Linux: linker version script; also static compile time linkage for libgcc & libstdc++
+if(NOT WIN32 AND NOT APPLE)
+    list(JOIN PARAKEET_EXPORT_PATTERNS ";\n            " PARAKEET_VERSION_LINES)
+    set(PARAKEET_VERSION_FILE "${CMAKE_CURRENT_BINARY_DIR}/parakeet.version")
+    file(WRITE "${PARAKEET_VERSION_FILE}"
+        "{\n    global:\n        extern \"C\" {\n            ${PARAKEET_VERSION_LINES};\n        };\n    local:\n        *;\n};\n")
 
     list(APPEND PARAKEET_CMAKE_ARGS
-        "-DCMAKE_SHARED_LINKER_FLAGS=${PARAKEET_LINKER_FLAGS}"
+        "-DCMAKE_SHARED_LINKER_FLAGS=-static-libgcc -static-libstdc++ -Wl,--exclude-libs,ALL -Wl,--version-script=${PARAKEET_VERSION_FILE}"
     )
 endif()
 
-# macOS symbol isolation: only export the parakeet_* C API
+# macOS: exported symbols list, where C symbols carry a leading underscore
 if(APPLE)
+    list(TRANSFORM PARAKEET_EXPORT_PATTERNS PREPEND "_" OUTPUT_VARIABLE PARAKEET_MACOS_EXPORTS)
+    list(JOIN PARAKEET_MACOS_EXPORTS "\n" PARAKEET_MACOS_EXPORTS_LINES)
+    set(PARAKEET_EXPORTS_FILE "${CMAKE_CURRENT_BINARY_DIR}/parakeet.exported_symbols")
+    file(WRITE "${PARAKEET_EXPORTS_FILE}" "${PARAKEET_MACOS_EXPORTS_LINES}\n")
+
     list(APPEND PARAKEET_CMAKE_ARGS
-        "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/parakeet.exports"
+        "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-exported_symbols_list,${PARAKEET_EXPORTS_FILE}"
     )
 endif()
 
-# Windows symbol isolation: only export the parakeet_* C API, which parakeet.cpp's headers
-# declare without __declspec(dllexport). Generate a module-definition file from the headers;
-# parakeet.patch disables parakeet.cpp's WINDOWS_EXPORT_ALL_SYMBOLS.
+# Windows: module-definition files take no wildcards, so list the functions parakeet.cpp's headers
+# declare (without __declspec(dllexport)) that match the patterns. parakeet.patch disables
+# parakeet.cpp's WINDOWS_EXPORT_ALL_SYMBOLS.
 if(WIN32)
+    set(PARAKEET_EXPORT_REGEXES "")
+    foreach(pattern ${PARAKEET_EXPORT_PATTERNS})
+        string(REPLACE "*" ".*" regex "${pattern}")
+        list(APPEND PARAKEET_EXPORT_REGEXES "^${regex}$")
+    endforeach()
+    list(JOIN PARAKEET_EXPORT_REGEXES "|" PARAKEET_EXPORT_REGEX)
+
     set(PARAKEET_EXPORTS "")
     foreach(header parakeet.h parakeet_capi.h)
         file(READ "${PARAKEET_SRC_DIR}/include/${header}" header_content)
-        string(REGEX MATCHALL "parakeet_[A-Za-z0-9_]+[ ]*\\(" header_functions "${header_content}")
+        string(REGEX MATCHALL "[A-Za-z_][A-Za-z0-9_]*[ ]*\\(" header_functions "${header_content}")
         list(APPEND PARAKEET_EXPORTS ${header_functions})
     endforeach()
     list(TRANSFORM PARAKEET_EXPORTS REPLACE "[ ]*\\($" "")
+    list(FILTER PARAKEET_EXPORTS INCLUDE REGEX "${PARAKEET_EXPORT_REGEX}")
     list(REMOVE_DUPLICATES PARAKEET_EXPORTS)
     list(SORT PARAKEET_EXPORTS)
     list(LENGTH PARAKEET_EXPORTS PARAKEET_EXPORTS_COUNT)
     list(JOIN PARAKEET_EXPORTS "\n    " PARAKEET_EXPORTS_LINES)
     set(PARAKEET_DEF_FILE "${CMAKE_CURRENT_BINARY_DIR}/parakeet.def")
     file(WRITE "${PARAKEET_DEF_FILE}" "EXPORTS\n    ${PARAKEET_EXPORTS_LINES}\n")
-    message(STATUS "Exporting ${PARAKEET_EXPORTS_COUNT} parakeet_* functions via ${PARAKEET_DEF_FILE}")
+    message(STATUS "Exporting ${PARAKEET_EXPORTS_COUNT} functions via ${PARAKEET_DEF_FILE}")
 
     list(APPEND PARAKEET_CMAKE_ARGS
         "-DCMAKE_SHARED_LINKER_FLAGS=/DEF:${PARAKEET_DEF_FILE}"

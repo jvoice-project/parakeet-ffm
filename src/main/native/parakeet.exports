@@ -1,1 +1,4 @@
-_parakeet_*
+# Glob patterns of the symbols the native library exports, one per line: the C API of parakeet.cpp.
+# CMakeLists.txt translates them into the linker version script (Linux), the exported symbols
+# list (macOS) and the module-definition file (Windows).
+parakeet_*
