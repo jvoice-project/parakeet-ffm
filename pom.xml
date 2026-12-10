@@ -30,6 +30,7 @@
   <modules>
     <module>parakeet-ffm</module>
     <module>parakeet-ffm-vulkan</module>
+    <module>parakeet-ffm-benchmark</module>
   </modules>
 
   <scm>
@@ -393,6 +394,10 @@
               <publishingServerId>sonatype-central</publishingServerId>
               <autoPublish>true</autoPublish>
               <waitUntil>validated</waitUntil>
+              <!-- Not published to Maven Central -->
+              <excludeArtifacts>
+                <excludeArtifact>parakeet-ffm-benchmark</excludeArtifact>
+              </excludeArtifacts>
             </configuration>
           </plugin>
         </plugins>
