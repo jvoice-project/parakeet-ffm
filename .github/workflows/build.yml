@@ -125,6 +125,12 @@ jobs:
             mkdir -p $VULKAN_DIR/$target
             cp downloaded-artifacts/$target-vulkan/* $VULKAN_DIR/$target/
           done
+      - name: Check exported symbols
+        run: |
+          if ! command -v llvm-nm >/dev/null || ! command -v llvm-objdump >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends llvm
+          fi
+          ./scripts/check_exported_symbols.sh parakeet-ffm*/src/main/resources
       - name: Bundle resources as tarball
         run: |
           mkdir -p dist
