@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.github.jvoice-project</groupId>
+    <artifactId>parakeet-ffm-parent</artifactId>
+    <version>0.6.1.6-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>parakeet-ffm-benchmark</artifactId>
+  <name>parakeet-ffm-benchmark</name>
+  <description>Benchmarks of parakeet-ffm's native backends (not published)</description>
+
+  <properties>
+    <!-- Comma-separated targets, each backend[:device] (parakeet.backend and PARAKEET_DEVICE) -->
+    <benchmark.targets>cpu,vulkan</benchmark.targets>
+    <!-- Offline models, comma-separated file names, downloaded from test.model.url if missing -->
+    <benchmark.models>${test.model.name},tdt-0.6b-v3-q8_0.gguf</benchmark.models>
+    <benchmark.stream.model>${test.stream.model.name}</benchmark.stream.model>
+    <!-- VAD model cutting audio longer than 30 s at pauses before transcription -->
+    <benchmark.vad.model>${test.vad.model.name}</benchmark.vad.model>
+    <!-- LibriSpeech (CC BY 4.0) clip of parakeet.cpp's test fixtures, 23.6 s, downloaded if missing -->
+    <benchmark.audio.name>two_speakers.wav</benchmark.audio.name>
+    <benchmark.audio.url>https://raw.githubusercontent.com/mudler/parakeet.cpp/v0.6.1/tests/fixtures/two_speakers.wav</benchmark.audio.url>
+    <benchmark.audio>${test.resources.dir}/${benchmark.audio.name}</benchmark.audio>
+    <!-- Longer audio durations in seconds, tiled from the clip -->
+    <benchmark.durations>60,300</benchmark.durations>
+    <benchmark.iterations>5</benchmark.iterations>
+    <benchmark.output.dir>${project.build.directory}/benchmark</benchmark.output.dir>
+    <!-- Not published to Maven Central: see excludeArtifacts in the parent's ci-cd profile -->
+    <maven.javadoc.skip>true</maven.javadoc.skip>
+    <maven.source.skip>true</maven.source.skip>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>io.github.jvoice-project</groupId>
+      <artifactId>parakeet-ffm</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.github.jvoice-project</groupId>
+      <artifactId>parakeet-ffm-vulkan</artifactId>
+      <version>${project.version}</version>
+      <scope>runtime</scope>
+    </dependency>
+  </dependencies>
+
+  <profiles>
+    <!-- Run the benchmark: ./mvnw -pl parakeet-ffm-benchmark -am -DskipTests -Pbenchmark verify -->
+    <profile>
+      <id>benchmark</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>exec-maven-plugin</artifactId>
+            <version>3.8.0</version>
+            <executions>
+              <execution>
+                <id>run-benchmark</id>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <phase>integration-test</phase>
+                <configuration>
+                  <executable>${java.home}/bin/java</executable>
+                  <arguments>
+                    <argument>-classpath</argument>
+                    <classpath/>
+                    <argument>io.github.jvoiceproject.parakeet.benchmark.Benchmark</argument>
+                    <argument>--targets=${benchmark.targets}</argument>
+                    <argument>--model-dir=${test.resources.dir}</argument>
+                    <argument>--model-url=${test.model.url}</argument>
+                    <argument>--models=${benchmark.models}</argument>
+                    <argument>--stream-model=${benchmark.stream.model}</argument>
+                    <argument>--vad-model=${benchmark.vad.model}</argument>
+                    <argument>--audio=${benchmark.audio}</argument>
+                    <argument>--audio-url=${benchmark.audio.url}</argument>
+                    <argument>--durations=${benchmark.durations}</argument>
+                    <argument>--iterations=${benchmark.iterations}</argument>
+                    <argument>--output-dir=${benchmark.output.dir}</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
+</project>

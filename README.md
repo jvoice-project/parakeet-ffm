@@ -267,6 +267,33 @@ Run the test suite and package the JAR:
 
 Maven will automatically download the test models and test audio during `generate-test-resources` and execute the unit and integration tests.
 
+### Benchmarks
+
+The `parakeet-ffm-benchmark` module benchmarks the native backends against each other.
+It is not published to Maven Central, and a normal build only compiles it.
+Run it with the `benchmark` profile:
+
+```shell
+./mvnw -pl parakeet-ffm-benchmark -am -DskipTests -Pbenchmark verify
+```
+
+Each target runs in its own JVM; the first one is the baseline for the speed-ups.
+Results are printed as tables and written to `parakeet-ffm-benchmark/target/benchmark/results.md`, the native logs of each target next to it.
+Missing models and audio are downloaded to `~/.cache/parakeet-ffm-test-resources`.
+Configure the benchmark with these properties:
+
+| Property               | Default                                    | Description                                                                                                                                                 |
+|:-----------------------|:-------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `benchmark.targets`    | `cpu,vulkan`                               | Comma-separated `backend[:device]`, setting `parakeet.backend` and `PARAKEET_DEVICE`, e.g. `cpu,vulkan:Vulkan1` for a discrete GPU next to an integrated one |
+| `benchmark.models`     | `tdt_ctc-110m-q8_0.gguf,tdt-0.6b-v3-q8_0.gguf` | Offline models from [mudler/parakeet-cpp-gguf](https://huggingface.co/mudler/parakeet-cpp-gguf)                                                       |
+| `benchmark.stream.model` | `realtime_eou_120m-v1-q8_0.gguf`         | Streaming model, fed in 160 ms chunks; empty to skip                                                                                                        |
+| `benchmark.vad.model`  | `silero-vad-f16.gguf`                      | VAD model cutting offline audio longer than 30 s at pauses before transcription, as parakeet.cpp recommends; empty to transcribe it whole                   |
+| `benchmark.audio`      | parakeet.cpp's `two_speakers.wav` (23.6 s) | 16 kHz mono 16-bit WAV file                                                                                                                                 |
+| `benchmark.durations`  | `60,300`                                   | Longer durations in seconds, tiled from the audio with short noise gaps                                                                                     |
+| `benchmark.iterations` | `5`                                        | Runs per measurement; the median is reported                                                                                                                |
+
+The default audio is a [LibriSpeech](https://www.openslr.org/12) excerpt (CC BY 4.0) from parakeet.cpp's test fixtures.
+
 ## License
 
 This project is licensed under the [Apache License, Version 2.0](LICENSE).
