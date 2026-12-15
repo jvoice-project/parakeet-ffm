@@ -63,6 +63,20 @@ final class NativeLogBridge {
             LOGGER.log(
                     System.Logger.Level.DEBUG,
                     "The native library does not support a log callback; it logs to stderr");
+            return;
+        }
+        // Native code still logs while the process exits, e.g. ggml's Metal and Vulkan backends
+        // in their static destructors, which run after the JVM has shut down: an upcall then
+        // aborts the JVM. Shutdown hooks run before, so restore stderr in one.
+        Runnable reset =
+                () ->
+                        binding.parakeet_capi_set_log_callback(
+                                MemorySegment.NULL, MemorySegment.NULL);
+        try {
+            Runtime.getRuntime().addShutdownHook(new Thread(reset, "parakeet-native-log-reset"));
+        } catch (IllegalStateException e) {
+            // The JVM is already shutting down
+            reset.run();
         }
     }
 

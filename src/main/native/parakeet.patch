@@ -227,13 +227,16 @@
  
  #ifdef _WIN32
  #ifndef WIN32_LEAN_AND_MEAN
-@@ -15,6 +21,92 @@
+@@ -15,6 +21,89 @@
  
  namespace pk {
  
 +namespace {
 +
-+std::mutex g_log_mutex;
++// Held while the hook runs, so set_log_hook(nullptr) returns only once no call of the
++// previous hook is in progress: a JVM must not be called back after it has shut down.
++// Recursive, as a hook may log itself.
++std::recursive_mutex g_log_mutex;
 +LogHook g_log_hook = nullptr;
 +void* g_log_user_data = nullptr;
 +thread_local std::string* g_log_capture = nullptr;
@@ -243,15 +246,9 @@
 +        if (level != kLogCont && !capture->empty() && capture->back() != '\n') *capture += '\n';
 +        *capture += text;
 +    }
-+    LogHook hook;
-+    void* user_data;
-+    {
-+        std::lock_guard<std::mutex> lock(g_log_mutex);
-+        hook = g_log_hook;
-+        user_data = g_log_user_data;
-+    }
-+    if (hook) {
-+        hook(level, text, user_data);
++    std::lock_guard<std::recursive_mutex> lock(g_log_mutex);
++    if (g_log_hook) {
++        g_log_hook(level, text, g_log_user_data);
 +    } else {
 +        std::fputs(text, stderr);
 +        std::fflush(stderr);
@@ -273,7 +270,7 @@
 +
 +void set_log_hook(LogHook hook, void* user_data) {
 +    install_ggml_log_trampoline();
-+    std::lock_guard<std::mutex> lock(g_log_mutex);
++    std::lock_guard<std::recursive_mutex> lock(g_log_mutex);
 +    g_log_hook = hook;
 +    g_log_user_data = user_data;
 +}
