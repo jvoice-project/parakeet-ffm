@@ -46,6 +46,7 @@ public final class FfmParakeetBinding implements ParakeetBinding {
     private final MethodHandle mh_bundle_components_json;
     private final MethodHandle mh_load_error;
     private final MethodHandle mh_free;
+    private final MethodHandle mh_set_log_callback;
     private final MethodHandle mh_model_kind;
     private final MethodHandle mh_last_error;
     private final MethodHandle mh_free_string;
@@ -114,6 +115,12 @@ public final class FfmParakeetBinding implements ParakeetBinding {
                         linker,
                         "parakeet_capi_free",
                         FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+        mh_set_log_callback =
+                findOptional(
+                        lookup,
+                        linker,
+                        "parakeet_capi_set_log_callback",
+                        FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS));
         mh_model_kind =
                 find(
                         lookup,
@@ -293,6 +300,17 @@ public final class FfmParakeetBinding implements ParakeetBinding {
      * @return A {@link MethodHandle} configured to invoke the native function.
      * @throws LinkageError If the native symbol is not found in the library or cannot be linked
      */
+    /**
+     * Links an additive native symbol that libraries built without parakeet-ffm's patches lack.
+     *
+     * @return the method handle, or {@code null} if the library does not export the symbol
+     */
+    private static MethodHandle findOptional(
+            SymbolLookup lookup, Linker linker, String name, FunctionDescriptor descriptor)
+            throws LinkageError {
+        return lookup.find(name).isPresent() ? find(lookup, linker, name, descriptor) : null;
+    }
+
     private static MethodHandle find(
             SymbolLookup lookup, Linker linker, String name, FunctionDescriptor descriptor)
             throws LinkageError {
@@ -421,6 +439,19 @@ public final class FfmParakeetBinding implements ParakeetBinding {
             return readAndFreeString(ptr);
         } catch (Throwable t) {
             throw new ParakeetException("Failed to inspect bundle components for " + ggufPath, t);
+        }
+    }
+
+    @Override
+    public boolean parakeet_capi_set_log_callback(MemorySegment callback, MemorySegment userData) {
+        if (mh_set_log_callback == null) {
+            return false;
+        }
+        try {
+            mh_set_log_callback.invokeExact(callback, userData);
+            return true;
+        } catch (Throwable t) {
+            throw new ParakeetException("Failed to set log callback", t);
         }
     }
 

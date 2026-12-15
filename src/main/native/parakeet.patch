@@ -192,3 +192,239 @@
  else()
    add_library(parakeet STATIC ${PARAKEET_SRC})
  endif()
+--- a/include/parakeet_capi.h
++++ b/include/parakeet_capi.h
+@@ -118,6 +118,16 @@ char* parakeet_capi_bundle_components_json(const char* gguf_path);
+ // until the next of those calls on the same thread; never NULL.
+ const char* parakeet_capi_load_error(void);
+ 
++// Additive: receives parakeet's and ggml's log output. `level` is a
++// ggml_log_level (1 debug, 2 info, 3 warn, 4 error, 5 continuation of the
++// previous message); `text` is valid only during the call and usually ends in
++// '\n'. Called from any thread, including native worker threads.
++typedef void (*parakeet_log_callback)(int level, const char* text, void* user_data);
++
++// Additive: routes all log output to `callback` instead of stderr; NULL
++// restores stderr. Process-wide, as ggml's logger is.
++void parakeet_capi_set_log_callback(parakeet_log_callback callback, void* user_data);
++
+ // Free a context obtained from parakeet_capi_load. Safe on NULL.
+ void parakeet_capi_free(parakeet_ctx* ctx);
+ 
+--- a/src/common.cpp
++++ b/src/common.cpp
+@@ -1,7 +1,13 @@
+ #include "common.hpp"
+ 
++#include "ggml.h"
++
++#include <algorithm>
+ #include <cerrno>
++#include <cstdarg>
+ #include <cstring>
++#include <mutex>
++#include <vector>
+ 
+ #ifdef _WIN32
+ #ifndef WIN32_LEAN_AND_MEAN
+@@ -15,6 +21,92 @@
+ 
+ namespace pk {
+ 
++namespace {
++
++std::mutex g_log_mutex;
++LogHook g_log_hook = nullptr;
++void* g_log_user_data = nullptr;
++thread_local std::string* g_log_capture = nullptr;
++
++void log_text(int level, const char* text) {
++    if (std::string* capture = g_log_capture) {
++        if (level != kLogCont && !capture->empty() && capture->back() != '\n') *capture += '\n';
++        *capture += text;
++    }
++    LogHook hook;
++    void* user_data;
++    {
++        std::lock_guard<std::mutex> lock(g_log_mutex);
++        hook = g_log_hook;
++        user_data = g_log_user_data;
++    }
++    if (hook) {
++        hook(level, text, user_data);
++    } else {
++        std::fputs(text, stderr);
++        std::fflush(stderr);
++    }
++}
++
++void ggml_log_trampoline(enum ggml_log_level level, const char* text, void* /*user_data*/) {
++    if (text) log_text((int)level, text);
++}
++
++// ggml logs from many places, e.g. the GGUF loader: route it through log_text
++// once, so it is captured and reaches the hook like PK_LOG messages.
++void install_ggml_log_trampoline() {
++    static std::once_flag once;
++    std::call_once(once, [] { ggml_log_set(ggml_log_trampoline, nullptr); });
++}
++
++}  // namespace
++
++void set_log_hook(LogHook hook, void* user_data) {
++    install_ggml_log_trampoline();
++    std::lock_guard<std::mutex> lock(g_log_mutex);
++    g_log_hook = hook;
++    g_log_user_data = user_data;
++}
++
++void log_printf(const char* fmt, ...) {
++    install_ggml_log_trampoline();
++    char buf[1024];
++    std::va_list args;
++    va_start(args, fmt);
++    std::vsnprintf(buf, sizeof(buf), fmt, args);
++    va_end(args);
++    std::string line = std::string("[parakeet] ") + buf + "\n";
++    log_text(kLogInfo, line.c_str());
++}
++
++LogCapture::LogCapture() : previous_(g_log_capture) {
++    install_ggml_log_trampoline();
++    g_log_capture = &buffer_;
++}
++
++LogCapture::~LogCapture() { g_log_capture = previous_; }
++
++std::string LogCapture::text() const {
++    static const std::string kPrefix = "[parakeet] ";
++    // Several loaders may be tried for one file and report the same problem.
++    std::vector<std::string> lines;
++    size_t start = 0;
++    while (start < buffer_.size()) {
++        size_t end = buffer_.find('\n', start);
++        if (end == std::string::npos) end = buffer_.size();
++        std::string line = buffer_.substr(start, end - start);
++        start = end + 1;
++        if (line.compare(0, kPrefix.size(), kPrefix) == 0) line.erase(0, kPrefix.size());
++        if (!line.empty() && std::find(lines.begin(), lines.end(), line) == lines.end()) lines.push_back(line);
++    }
++    std::string out;
++    for (const std::string& line : lines) {
++        if (!out.empty()) out += "; ";
++        out += line;
++    }
++    return out;
++}
++
+ bool write_file_atomic(const std::string& path, const std::string& bytes, std::string* err) {
+     auto fail = [&](const std::string& why) {
+         if (err) *err = why;
+--- a/src/common.hpp
++++ b/src/common.hpp
+@@ -1,10 +1,43 @@
+ #pragma once
+ #include <cstdio>
+ #include <string>
+-#define PK_LOG(...)  do { std::fprintf(stderr, "[parakeet] " __VA_ARGS__); std::fprintf(stderr, "\n"); } while (0)
++#define PK_LOG(...)  ::pk::log_printf(__VA_ARGS__)
+ 
+ namespace pk {
+ 
++// Log levels, matching ggml_log_level so ggml's messages pass through unchanged.
++enum LogLevel { kLogDebug = 1, kLogInfo = 2, kLogWarn = 3, kLogError = 4, kLogCont = 5 };
++
++// Receives log text: a complete line ending in '\n', or with kLogCont the
++// continuation of the previous message. May be called from any thread.
++using LogHook = void (*)(int level, const char* text, void* user_data);
++
++// Routes parakeet's and ggml's log output to `hook`; NULL restores stderr.
++void set_log_hook(LogHook hook, void* user_data);
++
++// Formats a PK_LOG message and writes it to the log hook or stderr.
++void log_printf(const char* fmt, ...)
++#if defined(__GNUC__) || defined(__clang__)
++    __attribute__((format(printf, 1, 2)))
++#endif
++    ;
++
++// Collects the messages logged on the current thread while it is in scope, so
++// a failing call can report the reason instead of only logging it.
++class LogCapture {
++public:
++    LogCapture();
++    ~LogCapture();
++    LogCapture(const LogCapture&) = delete;
++    LogCapture& operator=(const LogCapture&) = delete;
++    // The distinct captured messages without their "[parakeet] " prefix, joined by "; ".
++    std::string text() const;
++
++private:
++    std::string buffer_;
++    std::string* previous_;
++};
++
+ // Writes `bytes` to `path` so a reader sees either the old file or the whole
+ // new one. It writes `<path>.tmp` in the same directory, checks every write
+ // and the close, then replaces `path` with it (MoveFileExA on Windows, rename
+--- a/src/model_loader.cpp
++++ b/src/model_loader.cpp
+@@ -362,7 +362,13 @@ bool ModelLoader::parse_config(const KvView& kv){
+         nm += kv.prefix.size();
+         ggml_tensor* t = ggml_get_tensor(ctx_, nm); if(t) tensors_[nm]=t; }
+     // A VAD-only slice (arch "vad", see scripts/slice_vad_gguf.py) has no vocabulary.
+-    return cfg_.d_model>0 && (cfg_.vocab_size>0 || cfg_.arch=="diarization" || cfg_.arch=="vad");
++    if(!(cfg_.d_model>0 && (cfg_.vocab_size>0 || cfg_.arch=="diarization" || cfg_.arch=="vad"))){
++        // Without this, a GGUF from another converter (e.g. with stt.parakeet.* keys) fails to load silently.
++        PK_LOG("missing parakeet.encoder.d_model or vocabulary metadata (parakeet.arch is \"%s\"); "
++               "the GGUF was not converted for parakeet.cpp", cfg_.arch.c_str());
++        return false;
++    }
++    return true;
+ }
+ ggml_tensor* ModelLoader::tensor(const std::string& n) const {
+     auto it = tensors_.find(n); return it==tensors_.end()? nullptr : it->second;
+--- a/src/parakeet_capi.cpp
++++ b/src/parakeet_capi.cpp
+@@ -409,14 +409,37 @@ parakeet_ctx* load_plain(const char* gguf_path) {
+ 
+ } // namespace
+ 
++// Loads like load_impl and puts the messages a failed load logged into
++// parakeet_capi_load_error, in place of the hint to look for them in the log:
++// callers that do not see stderr, such as a JVM service, would lose them.
++parakeet_ctx* load_with_logged_reason(const char* path, const char* component) {
++    static const std::string kSeeLog = " (see the log for the reason)";
++    pk::LogCapture capture;
++    parakeet_ctx* c = nullptr;
++    try { c = load_impl(path, component); }
++    catch (...) { g_load_error = "unknown error"; }
++    if (!c) {
++        const std::string reason = capture.text();
++        const size_t pos = g_load_error.find(kSeeLog);
++        if (pos != std::string::npos) {
++            g_load_error.replace(pos, kSeeLog.size(), reason.empty() ? std::string() : ": " + reason);
++        } else if (!reason.empty()) {
++            g_load_error += ": " + reason;
++        }
++    }
++    return c;
++}
++
+ extern "C" parakeet_ctx* parakeet_capi_load(const char* gguf_path) {
+-    try { return load_impl(gguf_path, nullptr); }
+-    catch (...) { g_load_error = "unknown error"; return nullptr; }
++    return load_with_logged_reason(gguf_path, nullptr);
+ }
+ 
+ extern "C" parakeet_ctx* parakeet_capi_load_component(const char* gguf_path, const char* component) {
+-    try { return load_impl(gguf_path, component); }
+-    catch (...) { g_load_error = "unknown error"; return nullptr; }
++    return load_with_logged_reason(gguf_path, component);
++}
++
++extern "C" void parakeet_capi_set_log_callback(parakeet_log_callback callback, void* user_data) {
++    pk::set_log_hook(callback, user_data);
+ }
+ 
+ extern "C" char* parakeet_capi_bundle_components_json(const char* gguf_path) {

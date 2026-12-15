@@ -81,6 +81,22 @@ public interface ParakeetBinding {
     String parakeet_capi_bundle_components_json(String ggufPath);
 
     /**
+     * Routes parakeet's and ggml's log output to a native callback instead of stderr.
+     *
+     * <p>Process-wide, as ggml's logger is. Does nothing if the loaded library does not provide it,
+     * e.g. a library built without parakeet-ffm's patches.
+     *
+     * @param callback An upcall stub for {@code void (*)(int level, const char* text, void*
+     *     user_data)}, or NULL to restore stderr.
+     * @param userData Passed to the callback as is.
+     * @return {@code true} if the library supports a log callback, {@code false} if it keeps
+     *     logging to stderr
+     */
+    default boolean parakeet_capi_set_log_callback(MemorySegment callback, MemorySegment userData) {
+        return false;
+    }
+
+    /**
      * Free a context obtained from {@link #parakeet_capi_load} or {@link
      * #parakeet_capi_load_component}. Safe to call on a NULL pointer.
      *

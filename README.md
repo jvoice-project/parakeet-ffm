@@ -115,6 +115,14 @@ If no Vulkan GPU is found at runtime, the Vulkan library runs on the CPU.
 Use the `parakeet.backend` system property to force a library variant without fallback, e.g. `-Dparakeet.backend=cpu`.
 parakeet.cpp uses the first Vulkan device by default; set the `PARAKEET_DEVICE` environment variable (e.g. `PARAKEET_DEVICE=Vulkan1`) to select another GPU, e.g. a discrete GPU next to an integrated one.
 
+### Logging
+
+The log output of the native library (parakeet.cpp and ggml) is forwarded to the `System.Logger` `io.github.jvoiceproject.parakeet.native` instead of stderr.
+Without further configuration, `System.Logger` uses `java.util.logging`, which prints messages of level `INFO` and above to stderr.
+Configure that logger to see ggml's debug output or to silence the native log output, e.g. with `io.github.jvoiceproject.parakeet.native.level = WARNING` in a `java.util.logging` configuration file.
+
+When a model fails to load, the exception message includes the reason logged by the native library.
+
 ## Examples
 
 GGUF models can be downloaded from [mudler/parakeet-cpp-gguf](https://huggingface.co/mudler/parakeet-cpp-gguf).

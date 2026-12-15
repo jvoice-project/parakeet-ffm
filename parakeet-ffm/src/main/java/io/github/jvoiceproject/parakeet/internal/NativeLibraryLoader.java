@@ -234,6 +234,7 @@ public final class NativeLibraryLoader {
             SymbolLookup lookup = SymbolLookup.libraryLookup(libraryPath, Arena.global());
             ParakeetBinding binding = new FfmParakeetBinding(lookup);
             validateAbiVersion(binding, libraryPath.toString());
+            NativeLogBridge.install(binding);
             return binding;
         } catch (IllegalArgumentException iae) {
             throw new LinkageError("Failed to link native parakeet library: " + libraryPath, iae);

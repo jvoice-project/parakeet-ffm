@@ -44,9 +44,9 @@
             <configuration>
               <compilerArgs>
                 <arg>--add-modules</arg>
-                <arg>java.desktop</arg>
+                <arg>java.desktop,java.logging</arg>
                 <arg>--add-reads</arg>
-                <arg>io.github.jvoiceproject.parakeet=java.desktop</arg>
+                <arg>io.github.jvoiceproject.parakeet=java.desktop,java.logging</arg>
               </compilerArgs>
             </configuration>
           </execution>
@@ -57,8 +57,8 @@
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
           <argLine>--enable-native-access=io.github.jvoiceproject.parakeet
-            --add-modules java.desktop
-            --add-reads io.github.jvoiceproject.parakeet=java.desktop</argLine>
+            --add-modules java.desktop,java.logging
+            --add-reads io.github.jvoiceproject.parakeet=java.desktop,java.logging</argLine>
         </configuration>
       </plugin>
     </plugins>
