@@ -21,6 +21,7 @@ package io.github.jvoiceproject.parakeet.spi;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Set;
 
 /**
  * Service provider interface for add-on artifacts that bundle a variant of the native parakeet
@@ -69,4 +70,25 @@ public interface NativeLibraryProvider {
      * @throws IOException if the library cannot be opened
      */
     InputStream openLibrary(String platform, String libraryFileName) throws IOException;
+
+    /**
+     * Returns the CPU features the library bundled for the given platform requires.
+     *
+     * <p>The loader checks them before linking the library and skips this provider if the CPU lacks
+     * one of them, as executing an unsupported instruction would terminate the JVM. Features that
+     * cannot be detected are assumed to be present. The check does not apply to a library given
+     * with {@code -Dparakeet.library.path}.
+     *
+     * <p>Libraries built with parakeet-ffm's native build come with a {@link
+     * NativeLibraryManifest#FILE_NAME} file declaring their requirements; implementations should
+     * read it with {@link NativeLibraryManifest#requiredCpuFeatures(InputStream, String)}.
+     *
+     * @param platform the platform identifier, see {@link #openLibrary(String, String)}
+     * @return the required CPU features, never {@code null}; empty by default
+     * @throws java.io.UncheckedIOException if the requirements cannot be read
+     * @throws IllegalArgumentException if the requirements are invalid
+     */
+    default Set<CpuFeature> requiredCpuFeatures(String platform) {
+        return Set.of();
+    }
 }

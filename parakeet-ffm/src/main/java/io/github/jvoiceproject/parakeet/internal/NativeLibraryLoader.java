@@ -19,6 +19,7 @@
  */
 package io.github.jvoiceproject.parakeet.internal;
 
+import io.github.jvoiceproject.parakeet.spi.CpuFeature;
 import io.github.jvoiceproject.parakeet.spi.NativeLibraryProvider;
 
 import java.io.FileNotFoundException;
@@ -31,11 +32,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
+import java.util.Set;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -48,7 +52,9 @@ import java.util.stream.Collectors;
  *   <li>The libraries bundled by {@link NativeLibraryProvider}s (add-on artifacts such as
  *       parakeet-ffm-vulkan) and the CPU library bundled with parakeet-ffm, in descending priority.
  *       If a library fails to link, the next one is tried, unless a backend has been forced with
- *       the {@value #BACKEND_PROPERTY} system property.
+ *       the {@value #BACKEND_PROPERTY} system property. Providers whose library requires CPU
+ *       features the CPU is known to lack (see {@link NativeLibraryProvider#requiredCpuFeatures})
+ *       are skipped before linking, as executing an unsupported instruction would crash the JVM.
  * </ol>
  *
  * @author Florian Hotze - Initial contribution
@@ -85,19 +91,35 @@ public final class NativeLibraryLoader {
      *
      * @return the loaded native library
      * @throws IOException if the library cannot be located or extracted
-     * @throws UnsupportedOperationException if the operating system or architecture is not
+     * @throws UnsupportedOperationException if the operating system, architecture or CPU is not
      *     supported
      * @throws LinkageError if the library cannot be loaded (linked) correctly
      */
     public static LoadedLibrary load()
             throws IOException, UnsupportedOperationException, LinkageError {
+        return load(CpuFeatures::detected);
+    }
+
+    /**
+     * Load the native library.
+     *
+     * @param cpuFeatures supplies the detected CPU features
+     * @return the loaded native library
+     * @throws IOException if the library cannot be located or extracted
+     * @throws UnsupportedOperationException if the operating system, architecture or CPU is not
+     *     supported
+     * @throws LinkageError if the library cannot be loaded (linked) correctly
+     */
+    static LoadedLibrary load(Supplier<CpuFeatures.Detection> cpuFeatures)
+            throws IOException, UnsupportedOperationException, LinkageError {
+        // A custom library may be a build for older CPUs, so the CPU features are not checked.
         Path customPath = locateCustomLibrary();
         if (customPath != null) {
             return new LoadedLibrary(link(customPath), CUSTOM_BACKEND, customPath);
         }
         String backend =
                 System.getProperty(BACKEND_PROPERTY, AUTO_BACKEND).trim().toLowerCase(Locale.ROOT);
-        return load(discoverProviders(), backend.isEmpty() ? AUTO_BACKEND : backend);
+        return load(discoverProviders(), backend.isEmpty() ? AUTO_BACKEND : backend, cpuFeatures);
     }
 
     /**
@@ -107,22 +129,43 @@ public final class NativeLibraryLoader {
      * @param backend the requested backend name (lower case), or {@value #AUTO_BACKEND}
      * @return the loaded native library
      * @throws IOException if no library can be located or extracted
-     * @throws UnsupportedOperationException if the operating system or architecture is not
+     * @throws UnsupportedOperationException if the operating system, architecture or CPU is not
      *     supported
      * @throws LinkageError if no library can be loaded (linked) correctly
      */
     static LoadedLibrary load(List<NativeLibraryProvider> providers, String backend)
             throws IOException, UnsupportedOperationException, LinkageError {
+        return load(providers, backend, CpuFeatures::detected);
+    }
+
+    /**
+     * Loads the native library from the given providers.
+     *
+     * @param providers the available providers
+     * @param backend the requested backend name (lower case), or {@value #AUTO_BACKEND}
+     * @param cpuFeatures supplies the detected CPU features; only called if a provider requires CPU
+     *     features
+     * @return the loaded native library
+     * @throws IOException if no library can be located or extracted
+     * @throws UnsupportedOperationException if the operating system, architecture or CPU is not
+     *     supported
+     * @throws LinkageError if no library can be loaded (linked) correctly
+     */
+    static LoadedLibrary load(
+            List<NativeLibraryProvider> providers,
+            String backend,
+            Supplier<CpuFeatures.Detection> cpuFeatures)
+            throws IOException, UnsupportedOperationException, LinkageError {
         String platform = getPlatform();
         String libraryFileName = getLibraryFileName();
         boolean auto = AUTO_BACKEND.equals(backend);
 
-        List<NativeLibraryProvider> candidates =
+        List<NativeLibraryProvider> matching =
                 providers.stream()
                         .filter(p -> auto || p.backend().equalsIgnoreCase(backend))
                         .sorted(Comparator.comparingInt(NativeLibraryProvider::priority).reversed())
                         .toList();
-        if (candidates.isEmpty()) {
+        if (matching.isEmpty()) {
             throw new IOException(
                     "Native backend '"
                             + backend
@@ -135,7 +178,56 @@ public final class NativeLibraryLoader {
                             + " artifact to the class or module path.");
         }
 
+        // Check the CPU features before linking: an unsupported instruction kills the JVM (SIGILL).
+        List<NativeLibraryProvider> candidates = new ArrayList<>();
+        Set<CpuFeature> unsupportedRequirements = EnumSet.noneOf(CpuFeature.class);
+        CpuFeatures.Detection detection = null;
         Throwable failure = null;
+        for (NativeLibraryProvider provider : matching) {
+            Set<CpuFeature> required;
+            try {
+                required = provider.requiredCpuFeatures(platform);
+            } catch (RuntimeException e) {
+                IOException ioe =
+                        new IOException(
+                                "Cannot read the CPU feature requirements of "
+                                        + provider
+                                        + ": "
+                                        + e.getMessage(),
+                                e);
+                if (!auto) {
+                    throw ioe;
+                }
+                LOGGER.log(
+                        System.Logger.Level.WARNING,
+                        "Skipping the {0} parakeet native library, trying the next backend: {1}",
+                        provider.backend(),
+                        ioe.getMessage());
+                if (failure != null) {
+                    ioe.addSuppressed(failure);
+                }
+                failure = ioe;
+                continue;
+            }
+            if (required != null && !required.isEmpty()) {
+                if (detection == null) {
+                    detection = cpuFeatures.get();
+                }
+                Set<CpuFeature> missing = detection.missing(required);
+                if (!missing.isEmpty()) {
+                    LOGGER.log(
+                            System.Logger.Level.DEBUG,
+                            "Skipping {0}: the CPU lacks {1} (detected: {2})",
+                            provider,
+                            missing,
+                            detection.describe());
+                    unsupportedRequirements.addAll(required);
+                    continue;
+                }
+            }
+            candidates.add(provider);
+        }
+
         for (NativeLibraryProvider provider : candidates) {
             try {
                 LoadedLibrary library = tryLoad(provider, platform, libraryFileName);
@@ -173,6 +265,10 @@ public final class NativeLibraryLoader {
             throw ioe;
         } else if (failure instanceof LinkageError le) {
             throw le;
+        }
+        if (!unsupportedRequirements.isEmpty()) {
+            throw new UnsupportedOperationException(
+                    unsupportedCpuMessage(platform, unsupportedRequirements, detection));
         }
         if (auto) {
             throw new FileNotFoundException(
@@ -330,6 +426,29 @@ public final class NativeLibraryLoader {
             }
         }
         return providers;
+    }
+
+    static String unsupportedCpuMessage(
+            String platform, Set<CpuFeature> required, CpuFeatures.Detection detection) {
+        List<String> names = required.stream().map(CpuFeature::name).toList();
+        String features =
+                names.size() == 1
+                        ? names.getFirst()
+                        : String.join(", ", names.subList(0, names.size() - 1))
+                                + " and "
+                                + names.getLast();
+        String generation =
+                platform.endsWith("-x86-64") ? " (Intel Haswell / AMD Zen or newer)" : "";
+        return "parakeet-ffm's bundled native libraries for "
+                + platform
+                + " require a CPU with "
+                + features
+                + generation
+                + ". Detected: "
+                + detection.describe()
+                + ". Provide a compatible build via -D"
+                + LIBRARY_PATH_PROPERTY
+                + "=...";
     }
 
     private static String backendNames(List<NativeLibraryProvider> providers) {

@@ -19,6 +19,7 @@
  */
 module io.github.jvoiceproject.parakeet {
     requires com.google.gson;
+    requires jdk.management;
 
     exports io.github.jvoiceproject.parakeet;
     exports io.github.jvoiceproject.parakeet.transcribe;

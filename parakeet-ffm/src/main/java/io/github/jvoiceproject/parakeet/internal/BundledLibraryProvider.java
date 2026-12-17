@@ -19,9 +19,14 @@
  */
 package io.github.jvoiceproject.parakeet.internal;
 
+import io.github.jvoiceproject.parakeet.spi.CpuFeature;
+import io.github.jvoiceproject.parakeet.spi.NativeLibraryManifest;
 import io.github.jvoiceproject.parakeet.spi.NativeLibraryProvider;
 
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.util.Set;
 
 /**
  * Provides the CPU (and, on Apple Silicon, Metal) native library bundled with parakeet-ffm.
@@ -51,8 +56,25 @@ final class BundledLibraryProvider implements NativeLibraryProvider {
 
     @Override
     public InputStream openLibrary(String platform, String libraryFileName) {
-        return BundledLibraryProvider.class.getResourceAsStream(
-                resourcePath(platform, libraryFileName));
+        return openResource(platform, libraryFileName);
+    }
+
+    private static InputStream openResource(String platform, String fileName) {
+        return BundledLibraryProvider.class.getResourceAsStream(resourcePath(platform, fileName));
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Read from the {@value NativeLibraryManifest#FILE_NAME} file next to the library.
+     */
+    @Override
+    public Set<CpuFeature> requiredCpuFeatures(String platform) {
+        try (InputStream manifest = openResource(platform, NativeLibraryManifest.FILE_NAME)) {
+            return NativeLibraryManifest.requiredCpuFeatures(manifest, platform);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     @Override

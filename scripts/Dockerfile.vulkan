@@ -29,4 +29,4 @@ RUN TARGETARCH=${TARGETARCH} VARIANT=vulkan ./build_linux.sh
 
 # Stage 2: Export binaries
 FROM scratch AS export
-COPY --from=native-builder /workspace/parakeet-ffm-vulkan/src/main/resources/io/github/jvoiceproject/parakeet/vulkan/native/linux-*/libparakeet.so /
+COPY --from=native-builder /workspace/parakeet-ffm-vulkan/src/main/resources/io/github/jvoiceproject/parakeet/vulkan/native/linux-*/libparakeet.so /workspace/parakeet-ffm-vulkan/src/main/resources/io/github/jvoiceproject/parakeet/vulkan/native/linux-*/parakeet.properties /

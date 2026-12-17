@@ -44,6 +44,8 @@ git submodule update --init --recursive
 
 * No additional dependencies beyond standard C++ build tools (`build-essential` on Debian/Ubuntu, Xcode Command Line Tools on macOS, MSVC on Windows).
 * To build with host-specific optimizations (such as AVX2 / AVX-512 / ARM Neon with `-march=native`), pass `-DGGML_NATIVE=ON`.
+* The portable x86_64 build targets AVX2, FMA, F16C and BMI2 (Intel Haswell / AMD Zen or newer).
+  For older CPUs, pass `-DPARAKEET_X86_64_V3=OFF`, see [Building for Older x86_64 CPUs](#building-for-older-x86_64-cpus).
 
 #### CUDA (NVIDIA GPUs on Linux & Windows)
 
@@ -145,6 +147,28 @@ The resulting library is installed into:
 
 ---
 
+### Building for Older x86_64 CPUs
+
+The portable x86_64 build (`-DPARAKEET_X86_64_V3=ON`, the default) compiles ggml's CPU backend with AVX2, FMA, F16C and BMI2.
+Before linking a bundled x86_64 library, `parakeet-ffm` checks that the CPU supports these extensions, since executing an unsupported instruction would crash the JVM with `SIGILL`.
+The build declares the required extensions in a generated `parakeet.properties` installed next to the library (e.g. `required-cpu-features=avx2,fma,f16c,bmi2`), which must be bundled together with it.
+
+To run on older CPUs (pre-Haswell Intel, pre-Zen AMD, Atom, Celeron and Pentium J/N), build a baseline library with only SSE4.2 and load it with [`-Dparakeet.library.path`](#making-parakeet-ffm-use-your-custom-build), which is not subject to the check:
+
+```bash
+# Linux
+./scripts/build_linux.sh x86_64 -DPARAKEET_X86_64_V3=OFF
+```
+
+```cmd
+:: Windows
+scripts\build_win.cmd x86-64 -DPARAKEET_X86_64_V3=OFF
+```
+
+Alternatively, build for exactly the host CPU with `-DGGML_NATIVE=ON`.
+
+---
+
 ## Making `parakeet-ffm` Use Your Custom Build
 
 Use the `-Dparakeet.library.path` System Property to point `parakeet-ffm` to your custom build.
@@ -210,6 +234,7 @@ tasks.withType(JavaExec).configureEach {
 
 A library fails to link e.g. if a system dependency such as `libvulkan.so.1` is missing or the GLIBC version is too old; a warning is logged and the next library is tried.
 Use `-Dparakeet.backend=cpu` or `-Dparakeet.backend=vulkan` to force a specific library without fallback.
+Bundled libraries that require CPU features the CPU lacks (on x86_64: AVX2, FMA, F16C and BMI2) are skipped before linking; this check does not apply to `-Dparakeet.library.path`.
 `Parakeet.nativeBackend()` returns the backend of the loaded library.
 
 ## Runtime Device Selection & Fallback
@@ -257,6 +282,15 @@ Run the following from the repository root:
 ```bash
 git submodule update --init --recursive
 ```
+
+### `UnsupportedOperationException: parakeet-ffm's bundled native libraries for ... require a CPU with AVX2, FMA, F16C and BMI2`
+
+The CPU lacks instruction set extensions the bundled x86_64 libraries are compiled for, so `parakeet-ffm` refuses to load them instead of crashing the JVM with `SIGILL` (illegal instruction).
+The message lists the detected features.
+[Build a library for older CPUs](#building-for-older-x86_64-cpus) and pass it with `-Dparakeet.library.path=...`.
+
+If the JVM crashes with `SIGILL` while loading the library anyway, CPU feature detection was not possible on your JVM; use a custom build as well.
+Enable DEBUG logging for `io.github.jvoiceproject.parakeet.internal` (`System.Logger`) to see the detection result.
 
 ### `UnsatisfiedLinkError: libcuda.so.1: cannot open shared object file`
 

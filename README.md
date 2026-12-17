@@ -22,6 +22,10 @@ The library aims to support the following platforms:
 * Linux x86_64 / arm64 (GLIBC >= 2.31)
 * macOS x86_64 / arm64 (macOS 15 Sequioa and newer, with Metal acceleration)
 
+On x86_64, the bundled libraries (CPU and Vulkan) require a CPU with AVX2, FMA, F16C and BMI2, i.e. Intel Haswell / AMD Zen or newer.
+On older CPUs (including Atom, Celeron and Pentium J/N), `parakeet-ffm` throws an `UnsupportedOperationException` instead of loading them and crashing the JVM.
+[Build the library for older CPUs](BUILD.md#building-for-older-x86_64-cpus) and pass it with `-Dparakeet.library.path=...`.
+
 The bundled JAR includes the self-contained `libparakeet` shared library.
 `parakeet-ffm` automatically extracts and links the library for the current platform.
 

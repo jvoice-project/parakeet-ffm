@@ -20,6 +20,8 @@
 package io.github.jvoiceproject.parakeet.internal;
 
 import io.github.jvoiceproject.parakeet.FakeParakeetBinding;
+import io.github.jvoiceproject.parakeet.spi.CpuFeature;
+import io.github.jvoiceproject.parakeet.spi.NativeLibraryManifest;
 import io.github.jvoiceproject.parakeet.spi.NativeLibraryProvider;
 
 import java.io.ByteArrayInputStream;
@@ -29,13 +31,18 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -269,6 +276,158 @@ public class NativeLibraryLoaderTest {
         }
     }
 
+    @Test
+    void loadSkipsProviderRequiringMissingCpuFeatures() throws IOException {
+        RequiringCorruptProvider unsupported = new RequiringCorruptProvider();
+        NativeLibraryLoader.LoadedLibrary library =
+                NativeLibraryLoader.load(
+                        List.of(unsupported, new UnrestrictedBundledProvider()),
+                        NativeLibraryLoader.AUTO_BACKEND,
+                        () -> NO_AVX2);
+        assertEquals("cpu", library.backend());
+        assertFalse(unsupported.opened, "Provider for an unsupported CPU must not be opened");
+    }
+
+    @Test
+    void loadDoesNotSkipProviderIfCpuFeaturesAreUnknown() {
+        RequiringCorruptProvider provider = new RequiringCorruptProvider();
+        assertThrows(
+                LinkageError.class,
+                () ->
+                        NativeLibraryLoader.load(
+                                List.of(provider),
+                                NativeLibraryLoader.AUTO_BACKEND,
+                                () -> new CpuFeatures.Detection(Map.of(), "test")));
+        assertTrue(provider.opened);
+    }
+
+    @Test
+    void loadDoesNotDetectCpuFeaturesIfNotRequired() throws IOException {
+        NativeLibraryLoader.load(
+                List.of(new UnrestrictedBundledProvider()),
+                NativeLibraryLoader.AUTO_BACKEND,
+                () -> {
+                    throw new AssertionError("CPU features must not be detected");
+                });
+    }
+
+    @Test
+    void loadFailsWithClearMessageWhenNoProviderSupportsCpu() {
+        UnsupportedOperationException ex =
+                assertThrows(
+                        UnsupportedOperationException.class,
+                        () ->
+                                NativeLibraryLoader.load(
+                                        List.of(
+                                                new RequiringCorruptProvider(),
+                                                new X86OnlyProvider()),
+                                        NativeLibraryLoader.AUTO_BACKEND,
+                                        () -> NO_AVX2));
+        String platform = NativeLibraryLoader.getPlatform();
+        assertTrue(ex.getMessage().contains(platform), ex.getMessage());
+        assertTrue(ex.getMessage().contains("AVX2, FMA, F16C and BMI2"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("Detected: AVX2=no"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("-Dparakeet.library.path"), ex.getMessage());
+        if (platform.endsWith("-x86-64")) {
+            assertTrue(ex.getMessage().contains("Haswell"), ex.getMessage());
+        }
+    }
+
+    @Test
+    void loadFailsWhenForcedBackendDoesNotSupportCpu() {
+        assertThrows(
+                UnsupportedOperationException.class,
+                () ->
+                        NativeLibraryLoader.load(
+                                List.of(
+                                        new UnrestrictedBundledProvider(),
+                                        new RequiringCorruptProvider()),
+                                "corrupt",
+                                () -> NO_AVX2));
+    }
+
+    @Test
+    void bundledLibraryRequiresGgmlDefaultFeaturesOnX86_64Only() {
+        BundledLibraryProvider provider = new BundledLibraryProvider();
+        assertEquals(CpuFeature.ggmlX86_64Default(), provider.requiredCpuFeatures("linux-x86-64"));
+        assertEquals(
+                CpuFeature.ggmlX86_64Default(), provider.requiredCpuFeatures("windows-x86-64"));
+        assertTrue(provider.requiredCpuFeatures("linux-aarch64").isEmpty());
+        assertTrue(provider.requiredCpuFeatures("macos-aarch64").isEmpty());
+    }
+
+    @Test
+    void loadBypassesCpuCheckForCustomLibraryPath() throws IOException {
+        Path tempFile = Files.createTempFile("custom-lib", ".so");
+        try (InputStream is =
+                new BundledLibraryProvider()
+                        .openLibrary(
+                                NativeLibraryLoader.getPlatform(),
+                                NativeLibraryLoader.getLibraryFileName())) {
+            assumeTrue(is != null, "No bundled library to use as custom library");
+            Files.copy(is, tempFile, StandardCopyOption.REPLACE_EXISTING);
+        }
+        String originalProp = System.getProperty(NativeLibraryLoader.LIBRARY_PATH_PROPERTY);
+        try {
+            System.setProperty(
+                    NativeLibraryLoader.LIBRARY_PATH_PROPERTY,
+                    tempFile.toAbsolutePath().toString());
+            NativeLibraryLoader.LoadedLibrary library =
+                    NativeLibraryLoader.load(
+                            () -> {
+                                throw new AssertionError("CPU features must not be checked");
+                            });
+            assertEquals(NativeLibraryLoader.CUSTOM_BACKEND, library.backend());
+        } finally {
+            if (originalProp != null) {
+                System.setProperty(NativeLibraryLoader.LIBRARY_PATH_PROPERTY, originalProp);
+            } else {
+                System.clearProperty(NativeLibraryLoader.LIBRARY_PATH_PROPERTY);
+            }
+            tempFile.toFile().deleteOnExit();
+        }
+    }
+
+    @Test
+    void loadSkipsProviderWithInvalidCpuRequirements() throws IOException {
+        NativeLibraryLoader.LoadedLibrary library =
+                NativeLibraryLoader.load(
+                        List.of(new InvalidManifestProvider(), new UnrestrictedBundledProvider()),
+                        NativeLibraryLoader.AUTO_BACKEND,
+                        () -> NO_AVX2);
+        assertEquals("cpu", library.backend());
+    }
+
+    @Test
+    void loadFailsWhenForcedBackendHasInvalidCpuRequirements() {
+        IOException ex =
+                assertThrows(
+                        IOException.class,
+                        () ->
+                                NativeLibraryLoader.load(
+                                        List.of(new InvalidManifestProvider()),
+                                        "invalid",
+                                        () -> NO_AVX2));
+        assertTrue(ex.getMessage().contains("Cannot read the CPU feature requirements"));
+    }
+
+    @Test
+    void bundledManifestIsValid() throws IOException {
+        String platform = NativeLibraryLoader.getPlatform();
+        String resource =
+                BundledLibraryProvider.resourcePath(platform, NativeLibraryManifest.FILE_NAME);
+        try (InputStream is = BundledLibraryProvider.class.getResourceAsStream(resource)) {
+            assumeTrue(is != null, "No manifest bundled for " + platform);
+        }
+        // Throws if CMake declared a feature unknown to CpuFeature
+        Set<CpuFeature> required = new BundledLibraryProvider().requiredCpuFeatures(platform);
+        if (platform.endsWith("-x86-64")) {
+            assertEquals(CpuFeature.ggmlX86_64Default(), required);
+        } else {
+            assertTrue(required.isEmpty(), required.toString());
+        }
+    }
+
     /** Provides a library that cannot be linked, preferred over the bundled library. */
     private static final class CorruptLibraryProvider implements NativeLibraryProvider {
         @Override
@@ -306,6 +465,113 @@ public class NativeLibraryLoaderTest {
         public InputStream openLibrary(String platform, String libraryFileName) {
             opened = true;
             return null;
+        }
+    }
+
+    /** Detection result of a CPU without AVX2, FMA and BMI2. */
+    private static final CpuFeatures.Detection NO_AVX2 =
+            new CpuFeatures.Detection(
+                    Map.of(
+                            CpuFeature.AVX2, false,
+                            CpuFeature.FMA, false,
+                            CpuFeature.F16C, true,
+                            CpuFeature.BMI2, false),
+                    "test");
+
+    /**
+     * Provides a library that cannot be linked and requires AVX2 on every platform, preferred over
+     * the bundled library.
+     */
+    private static final class RequiringCorruptProvider implements NativeLibraryProvider {
+        boolean opened;
+
+        @Override
+        public String backend() {
+            return "corrupt";
+        }
+
+        @Override
+        public int priority() {
+            return 100;
+        }
+
+        @Override
+        public InputStream openLibrary(String platform, String libraryFileName) {
+            opened = true;
+            return new ByteArrayInputStream(
+                    "not a valid shared library".getBytes(StandardCharsets.UTF_8));
+        }
+
+        @Override
+        public Set<CpuFeature> requiredCpuFeatures(String platform) {
+            return CpuFeature.ggmlX86_64Default();
+        }
+    }
+
+    /** Provides no library and requires AVX2 on every platform. */
+    private static final class X86OnlyProvider implements NativeLibraryProvider {
+        @Override
+        public String backend() {
+            return "x86";
+        }
+
+        @Override
+        public int priority() {
+            return 0;
+        }
+
+        @Override
+        public InputStream openLibrary(String platform, String libraryFileName) {
+            return null;
+        }
+
+        @Override
+        public Set<CpuFeature> requiredCpuFeatures(String platform) {
+            return Set.of(CpuFeature.AVX2);
+        }
+    }
+
+    /** Provides the bundled library without requiring any CPU features. */
+    private static final class UnrestrictedBundledProvider implements NativeLibraryProvider {
+        private final BundledLibraryProvider delegate = new BundledLibraryProvider();
+
+        @Override
+        public String backend() {
+            return delegate.backend();
+        }
+
+        @Override
+        public int priority() {
+            return delegate.priority();
+        }
+
+        @Override
+        public InputStream openLibrary(String platform, String libraryFileName) {
+            return delegate.openLibrary(platform, libraryFileName);
+        }
+    }
+
+    /** Provides a library whose CPU requirements cannot be read. */
+    private static final class InvalidManifestProvider implements NativeLibraryProvider {
+        @Override
+        public String backend() {
+            return "invalid";
+        }
+
+        @Override
+        public int priority() {
+            return 100;
+        }
+
+        @Override
+        public InputStream openLibrary(String platform, String libraryFileName) {
+            throw new AssertionError("Library must not be opened");
+        }
+
+        @Override
+        public Set<CpuFeature> requiredCpuFeatures(String platform) {
+            throw new IllegalArgumentException(
+                    "Unknown CPU feature 'avx512f' in parakeet.properties");
         }
     }
 }

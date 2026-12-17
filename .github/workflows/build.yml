@@ -78,7 +78,7 @@ jobs:
           EXPECTED_ARCH=${{ matrix.arch == 'aarch64' && 'arm64' || matrix.arch }}
           echo "Architectures of $LIB: $(lipo -archs "$LIB") (expected: $EXPECTED_ARCH)"
           [ "$(lipo -archs "$LIB")" = "$EXPECTED_ARCH" ]
-          mv "$LIB" dist/lib/
+          mv "$LIB" "$(dirname "$LIB")/parakeet.properties" dist/lib/
       # --- Windows Build Logic ---
       - name: Build (Windows)
         if: runner.os == 'Windows'
@@ -89,6 +89,7 @@ jobs:
           if (!(Test-Path dist)) { mkdir dist }
           if (!(Test-Path dist\lib)) { mkdir dist\lib }
           move-item parakeet-ffm\src\main\resources\io\github\jvoiceproject\parakeet\native\${{ matrix.target }}\*.dll .\dist\lib\
+          move-item parakeet-ffm\src\main\resources\io\github\jvoiceproject\parakeet\native\${{ matrix.target }}\parakeet.properties .\dist\lib\
       # --- Upload Artifacts ---
       - name: Upload Library
         uses: actions/upload-artifact@v7
@@ -118,12 +119,14 @@ jobs:
           for target in linux-x86-64 linux-aarch64 macos-x86-64 macos-aarch64 windows-x86-64; do
             mkdir -p $CORE_DIR/$target
             cp downloaded-artifacts/$target/* $CORE_DIR/$target/
+            test -f $CORE_DIR/$target/parakeet.properties || { echo "::error::parakeet.properties missing for $target"; exit 1; }
           done
 
           VULKAN_DIR=parakeet-ffm-vulkan/src/main/resources/io/github/jvoiceproject/parakeet/vulkan/native
           for target in linux-x86-64 linux-aarch64; do
             mkdir -p $VULKAN_DIR/$target
             cp downloaded-artifacts/$target-vulkan/* $VULKAN_DIR/$target/
+            test -f $VULKAN_DIR/$target/parakeet.properties || { echo "::error::parakeet.properties missing for $target-vulkan"; exit 1; }
           done
       - name: Check exported symbols
         run: |

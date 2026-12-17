@@ -42,10 +42,10 @@ mkdir -p $NATIVE_DIR/linux-x86-64 $NATIVE_DIR/linux-aarch64
 
 # Binaries
 if [ -f "target/native-export/linux_amd64/libparakeet.so" ]; then
-    mv target/native-export/linux_amd64/libparakeet.so $NATIVE_DIR/linux-x86-64/
+    mv target/native-export/linux_amd64/libparakeet.so target/native-export/linux_amd64/parakeet.properties $NATIVE_DIR/linux-x86-64/
 fi
 if [ -f "target/native-export/linux_arm64/libparakeet.so" ]; then
-    mv target/native-export/linux_arm64/libparakeet.so $NATIVE_DIR/linux-aarch64/
+    mv target/native-export/linux_arm64/libparakeet.so target/native-export/linux_arm64/parakeet.properties $NATIVE_DIR/linux-aarch64/
 fi
 
 rm -rf target/native-export
