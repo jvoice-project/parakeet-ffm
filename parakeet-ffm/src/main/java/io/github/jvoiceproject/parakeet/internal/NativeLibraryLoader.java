@@ -97,21 +97,6 @@ public final class NativeLibraryLoader {
      */
     public static LoadedLibrary load()
             throws IOException, UnsupportedOperationException, LinkageError {
-        return load(CpuFeatures::detected);
-    }
-
-    /**
-     * Load the native library.
-     *
-     * @param cpuFeatures supplies the detected CPU features
-     * @return the loaded native library
-     * @throws IOException if the library cannot be located or extracted
-     * @throws UnsupportedOperationException if the operating system, architecture or CPU is not
-     *     supported
-     * @throws LinkageError if the library cannot be loaded (linked) correctly
-     */
-    static LoadedLibrary load(Supplier<CpuFeatures.Detection> cpuFeatures)
-            throws IOException, UnsupportedOperationException, LinkageError {
         // A custom library may be a build for older CPUs, so the CPU features are not checked.
         Path customPath = locateCustomLibrary();
         if (customPath != null) {
@@ -119,23 +104,10 @@ public final class NativeLibraryLoader {
         }
         String backend =
                 System.getProperty(BACKEND_PROPERTY, AUTO_BACKEND).trim().toLowerCase(Locale.ROOT);
-        return load(discoverProviders(), backend.isEmpty() ? AUTO_BACKEND : backend, cpuFeatures);
-    }
-
-    /**
-     * Loads the native library from the given providers.
-     *
-     * @param providers the available providers
-     * @param backend the requested backend name (lower case), or {@value #AUTO_BACKEND}
-     * @return the loaded native library
-     * @throws IOException if no library can be located or extracted
-     * @throws UnsupportedOperationException if the operating system, architecture or CPU is not
-     *     supported
-     * @throws LinkageError if no library can be loaded (linked) correctly
-     */
-    static LoadedLibrary load(List<NativeLibraryProvider> providers, String backend)
-            throws IOException, UnsupportedOperationException, LinkageError {
-        return load(providers, backend, CpuFeatures::detected);
+        return load(
+                discoverProviders(),
+                backend.isEmpty() ? AUTO_BACKEND : backend,
+                CpuFeatures::detected);
     }
 
     /**
