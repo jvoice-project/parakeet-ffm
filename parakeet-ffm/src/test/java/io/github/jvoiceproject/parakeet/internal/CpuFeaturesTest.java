@@ -26,6 +26,7 @@ import static io.github.jvoiceproject.parakeet.spi.CpuFeature.FMA;
 
 import io.github.jvoiceproject.parakeet.spi.CpuFeature;
 
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -45,7 +46,7 @@ import org.junit.jupiter.api.Test;
  */
 public class CpuFeaturesTest {
 
-    private static final Set<CpuFeature> ALL = CpuFeature.ggmlX86_64Default();
+    private static final Set<CpuFeature> ALL = EnumSet.allOf(CpuFeature.class);
 
     /** Haswell: AVX2, FMA, F16C and BMI2. */
     private static final String CPUINFO_HASWELL =

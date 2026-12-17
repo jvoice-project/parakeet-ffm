@@ -72,7 +72,7 @@ public final class VulkanLibraryProvider implements NativeLibraryProvider {
     @Override
     public Set<CpuFeature> requiredCpuFeatures(String platform) {
         try (InputStream manifest = openResource(platform, NativeLibraryManifest.FILE_NAME)) {
-            return NativeLibraryManifest.requiredCpuFeatures(manifest, platform);
+            return NativeLibraryManifest.requiredCpuFeatures(manifest);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

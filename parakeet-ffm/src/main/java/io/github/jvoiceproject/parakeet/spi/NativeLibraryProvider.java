@@ -74,6 +74,8 @@ public interface NativeLibraryProvider {
     /**
      * Returns the CPU features the library bundled for the given platform requires.
      *
+     * <p>Only called if {@link #openLibrary(String, String)} returned a library for the platform.
+     *
      * <p>The loader checks them before linking the library and skips this provider if the CPU lacks
      * one of them, as executing an unsupported instruction would terminate the JVM. Features that
      * cannot be detected are assumed to be present. The check does not apply to a library given
@@ -81,7 +83,7 @@ public interface NativeLibraryProvider {
      *
      * <p>Libraries built with parakeet-ffm's native build come with a {@link
      * NativeLibraryManifest#FILE_NAME} file declaring their requirements; implementations should
-     * read it with {@link NativeLibraryManifest#requiredCpuFeatures(InputStream, String)}.
+     * read it with {@link NativeLibraryManifest#requiredCpuFeatures(InputStream)}.
      *
      * @param platform the platform identifier, see {@link #openLibrary(String, String)}
      * @return the required CPU features, never {@code null}; empty by default

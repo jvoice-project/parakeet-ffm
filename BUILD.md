@@ -151,7 +151,7 @@ The resulting library is installed into:
 
 The portable x86_64 build (`-DPARAKEET_X86_64_V3=ON`, the default) compiles ggml's CPU backend with AVX2, FMA, F16C and BMI2.
 Before linking a bundled x86_64 library, `parakeet-ffm` checks that the CPU supports these extensions, since executing an unsupported instruction would crash the JVM with `SIGILL`.
-The build declares the required extensions in a generated `parakeet.properties` installed next to the library (e.g. `required-cpu-features=avx2,fma,f16c,bmi2`), which must be bundled together with it.
+The build declares the required extensions in a generated `parakeet.properties` installed next to the library (e.g. `required-cpu-features=avx2,fma,f16c,bmi2`), which must be bundled together with it; without it, the library is not loaded.
 
 To run on older CPUs (pre-Haswell Intel, pre-Zen AMD, Atom, Celeron and Pentium J/N), build a baseline library with only SSE4.2 and load it with [`-Dparakeet.library.path`](#making-parakeet-ffm-use-your-custom-build), which is not subject to the check:
 

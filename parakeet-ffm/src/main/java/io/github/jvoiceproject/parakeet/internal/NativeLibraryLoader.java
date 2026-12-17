@@ -26,6 +26,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.SymbolLookup;
 import java.nio.file.Files;
@@ -150,72 +151,45 @@ public final class NativeLibraryLoader {
                             + " artifact to the class or module path.");
         }
 
-        // Check the CPU features before linking: an unsupported instruction kills the JVM (SIGILL).
-        List<NativeLibraryProvider> candidates = new ArrayList<>();
+        // Each library is checked for the CPU features it requires before it is linked, as an
+        // unsupported instruction terminates the JVM (SIGILL).
         Set<CpuFeature> unsupportedRequirements = EnumSet.noneOf(CpuFeature.class);
         CpuFeatures.Detection detection = null;
         Throwable failure = null;
         for (NativeLibraryProvider provider : matching) {
-            Set<CpuFeature> required;
-            try {
-                required = provider.requiredCpuFeatures(platform);
-            } catch (RuntimeException e) {
-                IOException ioe =
-                        new IOException(
-                                "Cannot read the CPU feature requirements of "
-                                        + provider
-                                        + ": "
-                                        + e.getMessage(),
-                                e);
-                if (!auto) {
-                    throw ioe;
-                }
-                LOGGER.log(
-                        System.Logger.Level.WARNING,
-                        "Skipping the {0} parakeet native library, trying the next backend: {1}",
-                        provider.backend(),
-                        ioe.getMessage());
-                if (failure != null) {
-                    ioe.addSuppressed(failure);
-                }
-                failure = ioe;
-                continue;
-            }
-            if (required != null && !required.isEmpty()) {
-                if (detection == null) {
-                    detection = cpuFeatures.get();
-                }
-                Set<CpuFeature> missing = detection.missing(required);
-                if (!missing.isEmpty()) {
+            try (InputStream is = provider.openLibrary(platform, libraryFileName)) {
+                if (is == null) {
                     LOGGER.log(
                             System.Logger.Level.DEBUG,
-                            "Skipping {0}: the CPU lacks {1} (detected: {2})",
+                            "{0} bundles no parakeet native library for {1}",
                             provider,
-                            missing,
-                            detection.describe());
-                    unsupportedRequirements.addAll(required);
+                            platform);
                     continue;
                 }
-            }
-            candidates.add(provider);
-        }
-
-        for (NativeLibraryProvider provider : candidates) {
-            try {
-                LoadedLibrary library = tryLoad(provider, platform, libraryFileName);
-                if (library != null) {
-                    LOGGER.log(
-                            System.Logger.Level.DEBUG,
-                            "Loaded {0} parakeet native library from {1}",
-                            library.backend(),
-                            library.path());
-                    return library;
+                Set<CpuFeature> required = requiredCpuFeatures(provider, platform);
+                if (!required.isEmpty()) {
+                    if (detection == null) {
+                        detection = cpuFeatures.get();
+                    }
+                    Set<CpuFeature> missing = detection.missing(required);
+                    if (!missing.isEmpty()) {
+                        LOGGER.log(
+                                System.Logger.Level.DEBUG,
+                                "Skipping {0}: the CPU lacks {1} (detected: {2})",
+                                provider,
+                                missing,
+                                detection.describe());
+                        unsupportedRequirements.addAll(required);
+                        continue;
+                    }
                 }
+                LoadedLibrary library = extractAndLink(provider, is);
                 LOGGER.log(
                         System.Logger.Level.DEBUG,
-                        "{0} bundles no parakeet native library for {1}",
-                        provider,
-                        platform);
+                        "Loaded {0} parakeet native library from {1}",
+                        library.backend(),
+                        library.path());
+                return library;
             } catch (IOException | LinkageError e) {
                 if (!auto) {
                     throw e;
@@ -261,21 +235,34 @@ public final class NativeLibraryLoader {
     }
 
     /**
-     * Extracts and links the library bundled by the given provider.
+     * Gets the CPU features the library of the given provider requires.
      *
-     * @return the loaded library, or {@code null} if the provider bundles no library for the
-     *     platform
+     * @return the required features, never {@code null}
+     * @throws IOException if the requirements cannot be read or are invalid
      */
-    private static LoadedLibrary tryLoad(
-            NativeLibraryProvider provider, String platform, String libraryFileName)
-            throws IOException, LinkageError {
-        Path extracted;
-        try (InputStream is = provider.openLibrary(platform, libraryFileName)) {
-            if (is == null) {
-                return null;
-            }
-            extracted = extract(is, getLibraryExtension());
+    private static Set<CpuFeature> requiredCpuFeatures(
+            NativeLibraryProvider provider, String platform) throws IOException {
+        try {
+            Set<CpuFeature> required = provider.requiredCpuFeatures(platform);
+            return required != null ? required : Set.of();
+        } catch (RuntimeException e) {
+            String reason =
+                    e instanceof UncheckedIOException uioe
+                            ? uioe.getCause().getMessage()
+                            : e.getMessage();
+            throw new IOException(
+                    "Cannot read the CPU feature requirements of " + provider + ": " + reason, e);
         }
+    }
+
+    /**
+     * Extracts the given library stream to a temporary file and links it.
+     *
+     * @return the loaded library
+     */
+    private static LoadedLibrary extractAndLink(NativeLibraryProvider provider, InputStream is)
+            throws IOException, LinkageError {
+        Path extracted = extract(is, getLibraryExtension());
         try {
             return new LoadedLibrary(
                     link(extracted), provider.backend().toLowerCase(Locale.ROOT), extracted);

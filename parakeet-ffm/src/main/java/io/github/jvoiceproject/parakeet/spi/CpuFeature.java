@@ -19,10 +19,7 @@
  */
 package io.github.jvoiceproject.parakeet.spi;
 
-import java.util.Collections;
-import java.util.EnumSet;
 import java.util.Optional;
-import java.util.Set;
 
 /**
  * x86-64 instruction set extensions a native library may be compiled for.
@@ -42,9 +39,6 @@ public enum CpuFeature {
     F16C("f16c"),
     /** Bit manipulation instruction set 2. */
     BMI2("bmi2");
-
-    private static final Set<CpuFeature> GGML_X86_64_DEFAULT =
-            Collections.unmodifiableSet(EnumSet.of(AVX2, FMA, F16C, BMI2));
 
     private final String cpuInfoFlag;
 
@@ -74,17 +68,5 @@ public enum CpuFeature {
             }
         }
         return Optional.empty();
-    }
-
-    /**
-     * Returns the features ggml's x86-64 CPU backend is compiled for by default (a subset of the
-     * x86-64-v3 microarchitecture level, available on Intel Haswell / AMD Zen and newer).
-     *
-     * <p>Assumed for x86-64 libraries without a {@link NativeLibraryManifest}.
-     *
-     * @return an unmodifiable set of {@link #AVX2}, {@link #FMA}, {@link #F16C} and {@link #BMI2}
-     */
-    public static Set<CpuFeature> ggmlX86_64Default() {
-        return GGML_X86_64_DEFAULT;
     }
 }

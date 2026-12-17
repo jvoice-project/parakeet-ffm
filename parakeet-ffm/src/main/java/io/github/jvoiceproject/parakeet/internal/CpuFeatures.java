@@ -177,16 +177,6 @@ final class CpuFeatures {
     }
 
     /**
-     * Returns whether the CPU supports the x86-64 features the bundled libraries require ({@link
-     * CpuFeature#ggmlX86_64Default()}), or support cannot be determined.
-     *
-     * @return {@code false} only if a required feature is known to be missing
-     */
-    static boolean supportsX86_64v3Subset() {
-        return detected().missing(CpuFeature.ggmlX86_64Default()).isEmpty();
-    }
-
-    /**
      * Returns the features of the current CPU, detected once and cached.
      *
      * @return the detection result

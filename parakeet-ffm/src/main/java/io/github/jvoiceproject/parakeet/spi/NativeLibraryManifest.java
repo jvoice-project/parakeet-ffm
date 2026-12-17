@@ -19,6 +19,7 @@
  */
 package io.github.jvoiceproject.parakeet.spi;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -57,22 +58,20 @@ public final class NativeLibraryManifest {
     /**
      * Reads the required CPU features from a manifest.
      *
-     * <p>If there is no manifest, e.g. for a library built before manifests were introduced, ggml's
-     * default x86-64 features ({@link CpuFeature#ggmlX86_64Default()}) are assumed for {@code
-     * *-x86-64} platforms and none for other platforms.
-     *
-     * @param manifest the manifest stream, or {@code null} if the library has no manifest; not
-     *     closed by this method
-     * @param platform the platform identifier, e.g. {@code linux-x86-64}
+     * @param manifest the manifest stream, or {@code null} if no manifest was found next to the
+     *     library; not closed by this method
      * @return an unmodifiable set of the required features
+     * @throws FileNotFoundException if {@code manifest} is {@code null}
      * @throws IOException if the manifest cannot be read
      * @throws IllegalArgumentException if the manifest lacks the {@value #REQUIRED_CPU_FEATURES}
      *     property or lists an unknown feature
      */
-    public static Set<CpuFeature> requiredCpuFeatures(InputStream manifest, String platform)
-            throws IOException {
+    public static Set<CpuFeature> requiredCpuFeatures(InputStream manifest) throws IOException {
         if (manifest == null) {
-            return platform.endsWith("-x86-64") ? CpuFeature.ggmlX86_64Default() : Set.of();
+            throw new FileNotFoundException(
+                    FILE_NAME
+                            + " not found next to the native library; rebuild the native library,"
+                            + " which generates it");
         }
         Properties properties = new Properties();
         properties.load(new InputStreamReader(manifest, StandardCharsets.UTF_8));
