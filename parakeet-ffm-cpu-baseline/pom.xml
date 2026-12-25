@@ -6,7 +6,7 @@
   <parent>
     <groupId>io.github.jvoice-project</groupId>
     <artifactId>parakeet-ffm-parent</artifactId>
-    <version>0.6.1.7-SNAPSHOT</version>
+    <version>0.6.1.7</version>
   </parent>
 
   <artifactId>parakeet-ffm-cpu-baseline</artifactId>
