@@ -51,6 +51,7 @@ public final class FfmParakeetBinding implements ParakeetBinding {
     private final MethodHandle mh_last_error;
     private final MethodHandle mh_free_string;
     private final MethodHandle mh_set_concurrency;
+    private final MethodHandle mh_set_threads;
 
     private final MethodHandle mh_transcribe_path_lang;
     private final MethodHandle mh_transcribe_pcm_lang;
@@ -149,6 +150,12 @@ public final class FfmParakeetBinding implements ParakeetBinding {
                                 ValueLayout.ADDRESS,
                                 ValueLayout.JAVA_INT,
                                 ValueLayout.JAVA_INT));
+        mh_set_threads =
+                find(
+                        lookup,
+                        linker,
+                        "parakeet_capi_set_threads",
+                        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
 
         mh_transcribe_path_lang =
                 find(
@@ -502,6 +509,15 @@ public final class FfmParakeetBinding implements ParakeetBinding {
             return (int) mh_set_concurrency.invokeExact(ctx, backends, threadsEach);
         } catch (Throwable t) {
             throw new ParakeetException("Failed to set concurrency", t);
+        }
+    }
+
+    @Override
+    public int parakeet_capi_set_threads(int nThreads) {
+        try {
+            return (int) mh_set_threads.invokeExact(nThreads);
+        } catch (Throwable t) {
+            throw new ParakeetException("Failed to set threads", t);
         }
     }
 

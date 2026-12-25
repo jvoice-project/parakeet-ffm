@@ -52,6 +52,7 @@ public class FakeParakeetBinding implements ParakeetBinding {
     public float[] lastPcm;
     public int lastNSamples;
     public MemorySegment lastVadCtx;
+    public Integer lastThreads;
 
     @Override
     public int parakeet_capi_abi_version() {
@@ -109,7 +110,13 @@ public class FakeParakeetBinding implements ParakeetBinding {
 
     @Override
     public int parakeet_capi_set_concurrency(MemorySegment ctx, int backends, int threadsEach) {
-        return backends;
+        return Math.max(1, backends);
+    }
+
+    @Override
+    public int parakeet_capi_set_threads(int nThreads) {
+        lastThreads = nThreads;
+        return nThreads > 0 ? nThreads : 8;
     }
 
     @Override

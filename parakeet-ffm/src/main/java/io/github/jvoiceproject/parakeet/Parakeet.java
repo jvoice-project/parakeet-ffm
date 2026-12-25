@@ -70,6 +70,10 @@ public final class Parakeet {
             synchronized (Parakeet.class) {
                 if (!libraryLoaded) {
                     NativeLibraryLoader.LoadedLibrary library = NativeLibraryLoader.load();
+                    // parakeet.cpp defaults to 8 compute threads regardless of the number of
+                    // cores; its spinning threads slow everything down when that oversubscribes
+                    // the CPU.
+                    library.binding().parakeet_capi_set_threads(defaultThreads());
                     instance = library.binding();
                     backend = library.backend();
                     libraryLoaded = true;
@@ -111,6 +115,32 @@ public final class Parakeet {
      */
     public static String version() {
         return getBinding().parakeet_version();
+    }
+
+    /**
+     * Sets the number of compute threads of the shared compute backend.
+     *
+     * <p>All models without a concurrency pool (see {@link ParakeetModel#setConcurrency(int, int)})
+     * as well as voice activity detection run on one process-wide compute backend. Its thread count
+     * defaults to the number of processors available to the JVM, at most 8. The compute threads
+     * spin while waiting for work, so the thread count should not exceed the number of physical
+     * cores. The new count applies to the next computation.
+     *
+     * @param threads Number of compute threads, or {@code <= 0} to restore the default.
+     * @return The effective number of compute threads.
+     * @throws IllegalStateException if the native library is not loaded.
+     */
+    public static int setThreads(int threads) {
+        return getBinding().parakeet_capi_set_threads(threads > 0 ? threads : defaultThreads());
+    }
+
+    /** Maximum default compute thread count; parakeet.cpp found more threads to be slower. */
+    private static final int MAX_DEFAULT_THREADS = 8;
+
+    static int defaultThreads() {
+        // Unlike the native library, the JVM takes CPU affinity and container CPU limits into
+        // account.
+        return Math.clamp(Runtime.getRuntime().availableProcessors(), 1, MAX_DEFAULT_THREADS);
     }
 
     /** Expected C-API ABI version of the native parakeet library. */

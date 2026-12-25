@@ -45,6 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -84,6 +85,19 @@ public class ParakeetModelTest {
     @Test
     void setConcurrency() {
         assertEquals(4, model.setConcurrency(4, 2));
+        assertNull(fake.lastThreads, "a pool keeps the shared backend's thread count");
+    }
+
+    @Test
+    void setConcurrencyWithSingleBackendAppliesThreadsToSharedBackend() {
+        assertEquals(1, model.setConcurrency(1, 4));
+        assertEquals(4, fake.lastThreads);
+    }
+
+    @Test
+    void setConcurrencyWithSingleBackendAndDefaultThreadsKeepsSharedBackend() {
+        assertEquals(1, model.setConcurrency(1, 0));
+        assertNull(fake.lastThreads);
     }
 
     @Test

@@ -425,3 +425,78 @@
  }
  
  extern "C" char* parakeet_capi_bundle_components_json(const char* gguf_path) {
+--- a/include/parakeet_capi.h
++++ b/include/parakeet_capi.h
+@@ -603,6 +603,16 @@
+ // returning NULL (or non-zero) on failure.
+ int parakeet_capi_set_concurrency(parakeet_ctx* ctx, int backends, int threads_each);
+ 
++// Additive: sets the compute thread count of the process-wide backend, which
++// every context without a pool (parakeet_capi_set_concurrency with `backends`
++// <= 1, the default) and Silero VAD use. Without it, that backend runs 8
++// threads regardless of the number of cores, which oversubscribes smaller
++// machines. `n_threads` <= 0 restores that default. The count is also the budget
++// a later parakeet_capi_set_concurrency call with `threads_each` <= 0 divides.
++// Takes effect with the next computation, also if the backend already exists.
++// Returns the effective thread count.
++int parakeet_capi_set_threads(int n_threads);
++
+ // ---------------------------------------------------------------------------
+ // Speaker diarization (nvidia/Nemotron-3-Diarization and compatible Sortformer
+ // models), ABI v7.
+--- a/src/ggml_graph.cpp
++++ b/src/ggml_graph.cpp
+@@ -86,6 +86,18 @@
+     return g_backend_threads;
+ }
+ 
++int set_global_threads(int n) {
++    std::lock_guard<std::recursive_mutex> lock(g_backend_mutex);
++    g_num_threads.store(n > 0 ? n : 0, std::memory_order_relaxed);
++    const int effective = n > 0 ? n : kDefaultThreads;
++    // global_backend_locked() only syncs a positive override, so apply a reset here.
++    if (g_backend && g_backend_threads != effective) {
++        g_backend->set_n_threads(effective);
++        g_backend_threads = effective;
++    }
++    return effective;
++}
++
+ void shutdown_backend() {
+     // Free the process-global backend explicitly. Required for GPU backends: the
+     // backend (and its gallocr's device buffer) must be released while the CUDA/
+--- a/src/ggml_graph.hpp
++++ b/src/ggml_graph.hpp
+@@ -41,6 +41,11 @@
+ // this does not change across a call. For tests.
+ int  backend_thread_count();
+ 
++// Sets the process-wide compute thread count (`n` > 0) or resets it to the
++// built-in default (`n` <= 0), and applies it to the process-global backend
++// right away if that already exists. Returns the effective thread count.
++int  set_global_threads(int n);
++
+ // Gallocr buffer size (bytes) reserved for the most recent single-backend (CPU)
+ // run_graph compute. Used by tests to assert that banded attention memory scales
+ // O(T*window), not O(T^2). Reflects the high-water mark of the persistent
+--- a/src/parakeet_capi.cpp
++++ b/src/parakeet_capi.cpp
+@@ -17,6 +17,7 @@
+ #include "speaker_registry.hpp"   // pk::SpeakerRegistry
+ #include "audio_io.hpp"   // pk::resample_linear
+ #include "common.hpp"     // pk::write_file_atomic
++#include "ggml_graph.hpp" // pk::set_global_threads
+ 
+ #include "transcription.hpp"  // pk::Transcription, pk::Word
+ #include "transcription_json.hpp"
+@@ -1487,6 +1488,10 @@
+     }
+ }
+ 
++extern "C" int parakeet_capi_set_threads(int n_threads) {
++    return pk::set_global_threads(n_threads);
++}
++
+ // ---------------------------------------------------------------------------
+ // Speaker diarization + speaker-attributed ASR (ABI v7)
+ // ---------------------------------------------------------------------------

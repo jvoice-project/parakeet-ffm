@@ -80,6 +80,21 @@ public class ParakeetTest {
     }
 
     @Test
+    void setThreads() {
+        Parakeet.setInstance(fake);
+        assertEquals(3, Parakeet.setThreads(3));
+        assertEquals(3, fake.lastThreads);
+    }
+
+    @Test
+    void setThreadsResetsToAvailableProcessorsAtMostEight() {
+        Parakeet.setInstance(fake);
+        int expected = Math.min(8, Runtime.getRuntime().availableProcessors());
+        assertEquals(expected, Parakeet.setThreads(0));
+        assertEquals(expected, fake.lastThreads);
+    }
+
+    @Test
     void setInstanceNullClearsInstance() throws IOException {
         fake.abiVersion = 10;
         Parakeet.setInstance(fake);

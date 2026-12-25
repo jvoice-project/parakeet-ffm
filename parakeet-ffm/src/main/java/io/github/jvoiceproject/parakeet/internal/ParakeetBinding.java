@@ -142,6 +142,16 @@ public interface ParakeetBinding {
     int parakeet_capi_set_concurrency(MemorySegment ctx, int backends, int threadsEach);
 
     /**
+     * Sets the compute thread count of the process-wide backend shared by all contexts without a
+     * concurrency pool and by Silero VAD. Applies to the next computation, also if the backend
+     * already exists.
+     *
+     * @param nThreads Number of compute threads (&lt;= 0 restores the native default of 8).
+     * @return The effective thread count.
+     */
+    int parakeet_capi_set_threads(int nThreads);
+
+    /**
      * Transcribe a WAV file, selecting the language prompt for multilingual (nemotron) models.
      *
      * @param ctx The native context pointer.

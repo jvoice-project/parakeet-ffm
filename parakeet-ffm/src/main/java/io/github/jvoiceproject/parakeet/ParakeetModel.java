@@ -87,8 +87,13 @@ public final class ParakeetModel implements AutoCloseable {
      * threads. Choose <code>backends * threadsEach</code> at most the number of physical cores: the
      * compute thread teams spin, and oversubscribing slows everything.
      *
+     * <p>With a single backend (<code>backends &lt;= 1</code>, or on a GPU), the model runs on the
+     * shared compute backend, so a positive <code>threadsEach</code> is applied to it through
+     * {@link Parakeet#setThreads(int)}, which affects all models without a pool.
+     *
      * @param backends Number of parallel compute backends.
-     * @param threadsEach Compute threads per backend (&lt;= 0) for default budget).
+     * @param threadsEach Compute threads per backend (&lt;= 0 to split the thread count of the
+     *     shared compute backend across the backends, or to keep it with a single backend).
      * @return Effective number of backends configured.
      * @throws IllegalStateException if this model is closed.
      */
@@ -96,7 +101,12 @@ public final class ParakeetModel implements AutoCloseable {
         rwLock.readLock().lock();
         try {
             assertOpen();
-            return lib.parakeet_capi_set_concurrency(ctx, backends, threadsEach);
+            int effective = lib.parakeet_capi_set_concurrency(ctx, backends, threadsEach);
+            if (effective == 1 && threadsEach > 0) {
+                // Without a pool, parakeet.cpp ignores threadsEach and uses the shared backend.
+                lib.parakeet_capi_set_threads(threadsEach);
+            }
+            return effective;
         } finally {
             rwLock.readLock().unlock();
         }
