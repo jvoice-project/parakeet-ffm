@@ -97,7 +97,7 @@ mounts:
   - bind: "./README.md"
     target: "/app/README.md"
   # Shared across sandboxes
-  - named: m2-cache
+  - named: jvoice-project-m2-cache
     target: "/root/.m2"
     create: ensure-exists
 network:
