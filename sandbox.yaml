@@ -1,6 +1,6 @@
 # sandbox.yaml - https://docs.microsandbox.dev/cli/configuration
 #
-# Tested with microsandbox 0.7.13 (msb --version).
+# Tested with microsandbox 0.8.7 (msb --version).
 #
 # Usage:
 #   - Once per clone: echo ./ > .git/commondir
@@ -151,8 +151,8 @@ scripts:
     fi
     # Add the TLS interception CA to the JDK's trust store (Maven); the system store
     # already has it. msb-trust.sh imports /.msb/tls/ca.pem via keytool -cacerts.
-    # Pinned to the commit of v0.7.13.
+    # Pinned to the commit of v0.8.7.
     curl -fsSL -o /tmp/msb-trust.sh \
-      https://raw.githubusercontent.com/superradcompany/microsandbox/44c1e63176259e048f42893a5779de8b08fe0ec6/scripts/msb-trust/msb-trust.sh
+      https://raw.githubusercontent.com/superradcompany/microsandbox/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/scripts/msb-trust/msb-trust.sh
     sh /tmp/msb-trust.sh java || exit 1
     rm -f /tmp/msb-trust.sh
