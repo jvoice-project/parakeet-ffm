@@ -26,7 +26,15 @@ import com.google.gson.annotations.SerializedName;
 /**
  * Result of a streaming audio feed or finalize call.
  *
+ * <p>Multilingual models such as Nemotron 3.5 ASR report the language at the end of each sentence,
+ * so {@code language} is {@code null} for most results. It applies to the sentence that just ended,
+ * whose text may have been returned by earlier calls. The models only recognize the language if the
+ * stream was started without a target language or with {@code "auto"}; otherwise, they mostly
+ * report the target language.
+ *
  * @param text Newly finalized transcript text since the last call.
+ * @param language Recognized language as a BCP 47 tag, e.g. {@code en-US}, or {@code null} if the
+ *     model did not report one since the last call. If it reported several, this is the last one.
  * @param eou True if an End of Utterance (&lt;EOU&gt;) event fired.
  * @param eob True if an End of Backchannel (&lt;EOB&gt;) event fired.
  * @param frameSec Encoder frame duration in seconds.
@@ -36,6 +44,7 @@ import com.google.gson.annotations.SerializedName;
  */
 public record TranscribeStreamResult(
         String text,
+        String language,
         boolean eou,
         boolean eob,
         @SerializedName("frame_sec") double frameSec,

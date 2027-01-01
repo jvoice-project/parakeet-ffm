@@ -981,3 +981,339 @@
 +                       const std::vector<std::string>& pieces);
 +
  } // namespace pk
+--- a/include/parakeet_capi.h
++++ b/include/parakeet_capi.h
+@@ -214,6 +214,23 @@
+ char* parakeet_capi_transcribe_path_json(parakeet_ctx* ctx, const char* wav_path,
+                                          int decoder);
+ 
++// Additive: like parakeet_capi_transcribe_path_json but selects the language
++// prompt (see parakeet_capi_transcribe_path_lang for `target_lang` semantics).
++//
++// If the model emitted a language tag such as `<en-US>` (multilingual nemotron
++// models do so at the end of each sentence), this document and those of the other
++// JSON transcription functions, except the n-best ones, get one more member,
++// "language":"en-US": the locale of the last tag. With "auto" that is the
++// recognized language; with another `target_lang` the model mostly repeats it.
++char* parakeet_capi_transcribe_path_json_lang(parakeet_ctx* ctx, const char* wav_path,
++                                              int decoder, const char* target_lang);
++
++// Additive: like parakeet_capi_transcribe_path_json_lang, for in-memory mono float
++// PCM (see parakeet_capi_transcribe_pcm for `samples` and `sample_rate`).
++char* parakeet_capi_transcribe_pcm_json_lang(parakeet_ctx* ctx, const float* samples,
++                                             int n_samples, int sample_rate, int decoder,
++                                             const char* target_lang);
++
+ // Like parakeet_capi_transcribe_path_json, with the optional word filter
+ // (additive; no ABI bump). `options_json` is a flat JSON object, or NULL / "" for
+ // no filter, in which case the document is the one of the plain function.
+@@ -540,6 +557,9 @@
+ // and the emission time in seconds (frame * frame_sec); "words" are the words
+ // finalized this call with absolute (stream-relative) start/end seconds and
+ // 'min'-aggregate confidence (the same drain as the offline pk::group_words).
++// If the model emitted a language tag during this call, the document also has
++// "language":"en-US", the locale of the last one. It applies to the sentence that
++// just ended, whose text earlier calls may already have returned.
+ // Returns NULL only on error (see parakeet_capi_last_error). Free with
+ // parakeet_capi_free_string.
+ char* parakeet_capi_stream_feed_json(parakeet_stream* s, const float* pcm,
+--- a/src/parakeet_capi.cpp
++++ b/src/parakeet_capi.cpp
+@@ -643,25 +643,18 @@
+                                                    sample_rate, decoder, nullptr, out);
+ }
+ 
+-extern "C" char* parakeet_capi_transcribe_path_json(parakeet_ctx* ctx,
+-                                                    const char* wav_path,
+-                                                    int decoder) {
+-    if (!ctx) return nullptr;
+-    if (!ctx->model) {
+-        ctx->last_error = ctx->diar
+-            ? "context holds a diarization model; use parakeet_capi_diarize_*"
+-            : no_model_msg(ctx);
+-        return nullptr;
+-    }
+-    if (!wav_path)   { ctx->last_error = "wav_path is NULL"; return nullptr; }
++namespace {
++
++// Shared body of the *_json_lang functions: `run` returns the pk::Transcription.
++template <typename Run>
++char* transcribe_to_json(parakeet_ctx* ctx, Run run) {
+     try {
+-        pk::Transcription tr =
+-            ctx->model->transcribe_path_with_timestamps(wav_path, to_decoder(decoder));
++        const pk::Transcription tr = run();
+         // frame_sec = hop_length * subsampling_factor / sample_rate (token "t").
+         const pk::ParakeetConfig& cfg = ctx->model->config();
+         const float frame_sec =
+             (float)cfg.hop_length * (float)cfg.subsampling_factor / (float)cfg.sample_rate;
+-        std::string json = pk::transcription_to_json(tr, frame_sec);
++        std::string json = pk::transcription_to_json(tr, frame_sec, &cfg.tokenizer_pieces);
+         ctx->last_error.clear();
+         char* out = dup_to_c(json);
+         if (!out) { ctx->last_error = "out of memory"; return nullptr; }
+@@ -675,6 +668,52 @@
+     }
+ }
+ 
++} // namespace
++
++extern "C" char* parakeet_capi_transcribe_path_json_lang(parakeet_ctx* ctx,
++                                                         const char* wav_path,
++                                                         int decoder,
++                                                         const char* target_lang) {
++    if (!ctx) return nullptr;
++    if (!ctx->model) {
++        ctx->last_error = ctx->diar
++            ? "context holds a diarization model; use parakeet_capi_diarize_*"
++            : no_model_msg(ctx);
++        return nullptr;
++    }
++    if (!wav_path)   { ctx->last_error = "wav_path is NULL"; return nullptr; }
++    return transcribe_to_json(ctx, [&] {
++        return ctx->model->transcribe_path_with_timestamps(wav_path, to_decoder(decoder),
++                                                           target_lang ? target_lang : "");
++    });
++}
++
++extern "C" char* parakeet_capi_transcribe_path_json(parakeet_ctx* ctx,
++                                                    const char* wav_path,
++                                                    int decoder) {
++    // Delegate with the model default language.
++    return parakeet_capi_transcribe_path_json_lang(ctx, wav_path, decoder, nullptr);
++}
++
++extern "C" char* parakeet_capi_transcribe_pcm_json_lang(parakeet_ctx* ctx,
++                                                        const float* samples, int n_samples,
++                                                        int sample_rate, int decoder,
++                                                        const char* target_lang) {
++    if (!ctx) return nullptr;
++    if (!ctx->model) {
++        ctx->last_error = ctx->diar
++            ? "context holds a diarization model; use parakeet_capi_diarize_*"
++            : no_model_msg(ctx);
++        return nullptr;
++    }
++    if (!samples || n_samples < 0) { ctx->last_error = "invalid PCM buffer"; return nullptr; }
++    return transcribe_to_json(ctx, [&] {
++        const std::vector<float> pcm(samples, samples + n_samples);
++        return ctx->model->transcribe_with_timestamps(pcm, sample_rate, to_decoder(decoder),
++                                                      target_lang ? target_lang : "");
++    });
++}
++
+ extern "C" char* parakeet_capi_transcribe_path_json_with(parakeet_ctx* ctx, const char* wav_path,
+                                                          int decoder, const char* options_json) {
+     if (!ctx) return nullptr;
+@@ -698,7 +737,7 @@
+         const pk::ParakeetConfig& cfg = ctx->model->config();
+         const float frame_sec =
+             (float)cfg.hop_length * (float)cfg.subsampling_factor / (float)cfg.sample_rate;
+-        std::string json = pk::transcription_to_json(tr, frame_sec);
++        std::string json = pk::transcription_to_json(tr, frame_sec, &cfg.tokenizer_pieces);
+         ctx->last_error.clear();
+         char* out = dup_to_c(json);
+         if (!out) { ctx->last_error = "out of memory"; return nullptr; }
+@@ -734,7 +773,7 @@
+         const pk::ParakeetConfig& cfg = ctx->model->config();
+         const float frame_sec =
+             (float)cfg.hop_length * (float)cfg.subsampling_factor / (float)cfg.sample_rate;
+-        std::string json = pk::transcription_to_json(tr, frame_sec);
++        std::string json = pk::transcription_to_json(tr, frame_sec, &cfg.tokenizer_pieces);
+         ctx->last_error.clear();
+         char* out = dup_to_c(json);
+         if (!out) { ctx->last_error = "out of memory"; return nullptr; }
+@@ -858,7 +897,7 @@
+         const pk::ParakeetConfig& cfg = ctx->model->config();
+         const float frame_sec =
+             (float)cfg.hop_length * (float)cfg.subsampling_factor / (float)cfg.sample_rate;
+-        std::string json = pk::transcription_to_json(tr, frame_sec);
++        std::string json = pk::transcription_to_json(tr, frame_sec, &cfg.tokenizer_pieces);
+         ctx->last_error.clear();
+         char* out = dup_to_c(json);
+         if (!out) { ctx->last_error = "out of memory"; return nullptr; }
+@@ -1017,7 +1056,7 @@
+         std::string json = "[";
+         for (size_t i = 0; i < trs.size(); ++i) {
+             if (i) json += ',';
+-            json += pk::transcription_to_json(trs[i], frame_sec);
++            json += pk::transcription_to_json(trs[i], frame_sec, &cfg.tokenizer_pieces);
+         }
+         json += "]";
+         ctx->last_error.clear();
+@@ -1347,7 +1386,7 @@
+ // must not treat eob as the user taking the turn); "events" carries the
+ // per-event timestamps.
+ std::string stream_json(const std::string& text, int eou, int eob,
+-                        float frame_sec,
++                        float frame_sec, const std::string& language,
+                         const std::vector<pk::EouEvent>& events,
+                         const std::vector<pk::Word>& words) {
+     std::string out;
+@@ -1360,6 +1399,10 @@
+     out += (eob ? "1" : "0");
+     out += ",\"frame_sec\":";
+     pk::append_json_float(out, "%.6f", frame_sec);
++    if (!language.empty()) {
++        out += ",\"language\":";
++        pk::append_json_string(out, language);
++    }
+     out += ",\"events\":[";
+     for (size_t i = 0; i < events.size(); ++i) {
+         if (i) out += ',';
+@@ -1414,7 +1457,8 @@
+         std::string delta = feed_available(s, /*flush=*/false, eou, eob);
+         std::vector<pk::EouEvent> events = s->sess->drain_events();
+         std::vector<pk::Word> words = s->sess->drain_words();
+-        std::string json = stream_json(delta, eou, eob, stream_frame_sec(s), events, words);
++        std::string json = stream_json(delta, eou, eob, stream_frame_sec(s),
++                                       s->sess->take_language(), events, words);
+         s->ctx->last_error.clear();
+         char* out = dup_to_c(json);
+         if (!out) { s->ctx->last_error = "out of memory"; return nullptr; }
+@@ -1442,7 +1486,8 @@
+         delta += s->sess->finalize();
+         std::vector<pk::EouEvent> events = s->sess->drain_events();
+         std::vector<pk::Word> words = s->sess->drain_words();
+-        std::string json = stream_json(delta, eou, eob, stream_frame_sec(s), events, words);
++        std::string json = stream_json(delta, eou, eob, stream_frame_sec(s),
++                                       s->sess->take_language(), events, words);
+         s->finalized = true;
+         s->ctx->last_error.clear();
+         char* out = dup_to_c(json);
+--- a/src/streaming.cpp
++++ b/src/streaming.cpp
+@@ -168,6 +168,7 @@
+     text_state_ = StreamTextState();
+     text_.clear();
+     text_taken_ = 0;
++    language_.clear();
+     last_chunk_had_eou_ = false;
+     events_.clear();
+     word_tokens_.clear();
+@@ -193,6 +194,9 @@
+             ev.time_sec = ev.encoder_frame * frame_sec_;
+             events_.push_back(ev);
+             last_chunk_had_eou_ = true;
++        } else if (tok >= 0 && (size_t)tok < ml_.config().tokenizer_pieces.size()) {
++            std::string language = language_of_piece(ml_.config().tokenizer_pieces[(size_t)tok]);
++            if (!language.empty()) language_ = std::move(language);
+         }
+     }
+ }
+@@ -334,6 +338,12 @@
+     return delta;
+ }
+ 
++std::string StreamingSession::take_language() {
++    std::string out;
++    out.swap(language_);
++    return out;
++}
++
+ std::vector<EouEvent> StreamingSession::drain_events() {
+     std::vector<EouEvent> out;
+     out.swap(events_);
+--- a/src/streaming.hpp
++++ b/src/streaming.hpp
+@@ -153,6 +153,10 @@
+     size_t max_chunk_reprocess() const { return max_chunk_reprocess_; }
+     void reset_instrumentation() { max_chunk_reprocess_ = 0; reprocess_this_chunk_ = 0; }
+ 
++    // Locale of the last language tag emitted since the last call, e.g. "en-US",
++    // or "" if none was. The model emits a tag at the end of a sentence.
++    std::string take_language();
++
+     // Move out all EOU/EOB events collected so far (drains the queue).
+     std::vector<EouEvent> drain_events();
+ 
+@@ -203,6 +207,8 @@
+     std::string text_;
+     size_t text_taken_ = 0;        // byte offset of text_ already returned
+ 
++    std::string language_;         // last language tag not yet returned
++
+     bool last_chunk_had_eou_ = false;
+     std::vector<EouEvent> events_;
+ 
+--- a/src/tokenizer.cpp
++++ b/src/tokenizer.cpp
+@@ -45,6 +45,17 @@
+             (piece.front() == '[' && piece.back() == ']'));
+ }
+ 
++std::string language_of_piece(const std::string& piece) {
++    // `<ll-RR>`: a 2-3 letter lower-case language and a 2 letter upper-case region.
++    const size_t n = piece.size();
++    if ((n != 7 && n != 8) || piece.front() != '<' || piece.back() != '>' || piece[n - 4] != '-') return "";
++    for (size_t i = 1; i < n - 4; ++i)
++        if (piece[i] < 'a' || piece[i] > 'z') return "";
++    for (size_t i = n - 3; i < n - 1; ++i)
++        if (piece[i] < 'A' || piece[i] > 'Z') return "";
++    return piece.substr(1, n - 2);
++}
++
+ std::vector<int32_t> strip_special_tokens(const std::vector<std::string>& pieces,
+                                           const std::vector<int32_t>& ids) {
+     std::vector<int32_t> out;
+--- a/src/tokenizer.hpp
++++ b/src/tokenizer.hpp
+@@ -22,4 +22,8 @@
+ // True for a bracketed special piece (`<...>` or `[...]`, e.g. `<en-US>` or
+ // `<EOU>`): the rule strip_special_tokens() applies to each id.
+ bool is_special_piece(const std::string& piece);
++
++// The locale of a language tag piece, e.g. "en-US" for `<en-US>`, or "" for any
++// other piece, including special ones such as `<unk>` or `<EOU>`.
++std::string language_of_piece(const std::string& piece);
+ } // namespace pk
+--- a/src/transcription_json.cpp
++++ b/src/transcription_json.cpp
+@@ -1,5 +1,6 @@
+ #include "transcription_json.hpp"
+ #include "model.hpp"
++#include "tokenizer.hpp"
+ 
+ #include <cmath>
+ #include <cstdio>
+@@ -72,7 +73,8 @@
+ // Serialize a pk::Transcription to the C-API JSON document (see the header doc
+ // on parakeet_capi_transcribe_path_json). Hand-rolled (no JSON library): times
+ // (word start/end, token t) with %.3f, confidences with %.4f.
+-std::string transcription_to_json(const Transcription& tr, float frame_sec) {
++std::string transcription_to_json(const Transcription& tr, float frame_sec,
++                                  const std::vector<std::string>* pieces) {
+     std::string out;
+     out.reserve(80 + tr.words.size() * 48 + tr.tokens.size() * 40);
+     out += "{\"text\":";
+@@ -82,6 +84,16 @@
+     // between words when forming segments.
+     out += ",\"frame_sec\":";
+     append_json_float(out, "%.6f", frame_sec);
++    // Tags are dropped from the text and words, but stay in the tokens.
++    for (size_t i = pieces ? tr.tokens.size() : 0; i-- > 0;) {
++        const int32_t id = tr.tokens[i].id;
++        if (id < 0 || (size_t)id >= pieces->size()) continue;
++        const std::string language = language_of_piece((*pieces)[(size_t)id]);
++        if (language.empty()) continue;
++        out += ",\"language\":";
++        append_json_string(out, language);
++        break;
++    }
+     out += ",\"words\":[";
+     for (size_t i = 0; i < tr.words.size(); ++i) {
+         if (i) out += ',';
+--- a/src/transcription_json.hpp
++++ b/src/transcription_json.hpp
+@@ -17,7 +17,10 @@
+ // Serialize a Transcription to the C-API JSON document shape:
+ // {"text", "frame_sec", "words", "tokens"} and, when a word filter ran,
+ // "guard":{"dropped_words":N}.
+-std::string transcription_to_json(const Transcription& tr, float frame_sec);
++// With `pieces` (the tokenizer piece table), the document gets one more member,
++// "language":"en-US", if the model emitted a language tag: the locale of the last one.
++std::string transcription_to_json(const Transcription& tr, float frame_sec,
++                                  const std::vector<std::string>* pieces = nullptr);
+ 
+ // Serialize the offline TDT beam result:
+ // {"beam_size","score_norm","frame_sec","hypotheses":[...]}.

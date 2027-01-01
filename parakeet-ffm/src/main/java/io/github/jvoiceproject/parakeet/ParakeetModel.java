@@ -116,10 +116,11 @@ public final class ParakeetModel implements AutoCloseable {
      * Transcribes a WAV audio file with default options.
      *
      * @param wav Path to WAV audio file.
-     * @return Transcript text.
+     * @return {@link Transcription} with text, word and token details, and the recognized language
+     *     if the model reports it.
      * @throws ParakeetException if transcription fails.
      */
-    public String transcribe(Path wav) {
+    public Transcription transcribe(Path wav) {
         return transcribe(wav, TranscribeOptions.DEFAULT);
     }
 
@@ -128,27 +129,28 @@ public final class ParakeetModel implements AutoCloseable {
      *
      * @param wav Path to WAV audio file.
      * @param options {@link TranscribeOptions}.
-     * @return Transcript text.
+     * @return {@link Transcription} with text, word and token details, and the recognized language
+     *     if the model reports it.
      * @throws ParakeetException if transcription fails.
      */
-    public String transcribe(Path wav, TranscribeOptions options) {
+    public Transcription transcribe(Path wav, TranscribeOptions options) {
         validateWavFile(wav);
         TranscribeOptions opts = options != null ? options : TranscribeOptions.DEFAULT;
 
         rwLock.readLock().lock();
         try {
             assertOpen();
-            String text =
-                    lib.parakeet_capi_transcribe_path_lang(
+            String json =
+                    lib.parakeet_capi_transcribe_path_json_lang(
                             ctx,
                             wav.toAbsolutePath().toString(),
                             opts.getDecoder().getValue(),
                             opts.getLanguage());
-            if (text == null) {
+            if (json == null) {
                 throw new ParakeetException(
                         "Failed to transcribe " + wav + ": " + lib.parakeet_capi_last_error(ctx));
             }
-            return text;
+            return Json.GSON.fromJson(json, Transcription.class);
         } finally {
             rwLock.readLock().unlock();
         }
@@ -159,9 +161,10 @@ public final class ParakeetModel implements AutoCloseable {
      *
      * @param pcm Float audio samples in range [-1.0, 1.0].
      * @param sampleRate Sample rate in Hz (e.g., 16000 = 16 kHz).
-     * @return Transcript text.
+     * @return {@link Transcription} with text, word and token details, and the recognized language
+     *     if the model reports it.
      */
-    public String transcribe(float[] pcm, int sampleRate) {
+    public Transcription transcribe(float[] pcm, int sampleRate) {
         return transcribe(pcm, sampleRate, TranscribeOptions.DEFAULT);
     }
 
@@ -171,9 +174,10 @@ public final class ParakeetModel implements AutoCloseable {
      * @param pcm Float audio samples in range [-1.0, 1.0].
      * @param sampleRate Sample rate in Hz (e.g., 16000 = 16 kHz).
      * @param options {@link TranscribeOptions}.
-     * @return Transcript text.
+     * @return {@link Transcription} with text, word and token details, and the recognized language
+     *     if the model reports it.
      */
-    public String transcribe(float[] pcm, int sampleRate, TranscribeOptions options) {
+    public Transcription transcribe(float[] pcm, int sampleRate, TranscribeOptions options) {
         Objects.requireNonNull(pcm, "pcm samples cannot be null");
         if (sampleRate <= 0) {
             throw new IllegalArgumentException("sampleRate must be positive: " + sampleRate);
@@ -183,19 +187,19 @@ public final class ParakeetModel implements AutoCloseable {
         rwLock.readLock().lock();
         try {
             assertOpen();
-            String text =
-                    lib.parakeet_capi_transcribe_pcm_lang(
+            String json =
+                    lib.parakeet_capi_transcribe_pcm_json_lang(
                             ctx,
                             pcm,
                             pcm.length,
                             sampleRate,
                             opts.getDecoder().getValue(),
                             opts.getLanguage());
-            if (text == null) {
+            if (json == null) {
                 throw new ParakeetException(
                         "Failed to transcribe PCM audio: " + lib.parakeet_capi_last_error(ctx));
             }
-            return text;
+            return Json.GSON.fromJson(json, Transcription.class);
         } finally {
             rwLock.readLock().unlock();
         }
@@ -206,9 +210,10 @@ public final class ParakeetModel implements AutoCloseable {
      *
      * @param pcm Signed 16-bit audio samples in range [-32768, 32767].
      * @param sampleRate Sample rate in Hz (e.g., 16000 = 16 kHz).
-     * @return Transcript text.
+     * @return {@link Transcription} with text, word and token details, and the recognized language
+     *     if the model reports it.
      */
-    public String transcribe(short[] pcm, int sampleRate) {
+    public Transcription transcribe(short[] pcm, int sampleRate) {
         return transcribe(pcm, sampleRate, TranscribeOptions.DEFAULT);
     }
 
@@ -218,38 +223,12 @@ public final class ParakeetModel implements AutoCloseable {
      * @param pcm Signed 16-bit audio samples in range [-32768, 32767].
      * @param sampleRate Sample rate in Hz (e.g., 16000 = 16 kHz).
      * @param options {@link TranscribeOptions}.
-     * @return Transcript text.
+     * @return {@link Transcription} with text, word and token details, and the recognized language
+     *     if the model reports it.
      */
-    public String transcribe(short[] pcm, int sampleRate, TranscribeOptions options) {
+    public Transcription transcribe(short[] pcm, int sampleRate, TranscribeOptions options) {
         Objects.requireNonNull(pcm, "pcm samples cannot be null");
         return transcribe(AudioConverter.pcm16ToFloat(pcm), sampleRate, options);
-    }
-
-    /**
-     * Transcribes a WAV audio file returning word/token timestamps and confidence scores.
-     *
-     * @param wav Path to WAV audio file.
-     * @param options {@link TranscribeOptions}.
-     * @return {@link Transcription} object with word and token details.
-     */
-    public Transcription transcribeWithTimestamps(Path wav, TranscribeOptions options) {
-        validateWavFile(wav);
-        TranscribeOptions opts = options != null ? options : TranscribeOptions.DEFAULT;
-
-        rwLock.readLock().lock();
-        try {
-            assertOpen();
-            String json =
-                    lib.parakeet_capi_transcribe_path_json(
-                            ctx, wav.toAbsolutePath().toString(), opts.getDecoder().getValue());
-            if (json == null) {
-                throw new ParakeetException(
-                        "Failed to transcribe " + wav + ": " + lib.parakeet_capi_last_error(ctx));
-            }
-            return Json.GSON.fromJson(json, Transcription.class);
-        } finally {
-            rwLock.readLock().unlock();
-        }
     }
 
     /**

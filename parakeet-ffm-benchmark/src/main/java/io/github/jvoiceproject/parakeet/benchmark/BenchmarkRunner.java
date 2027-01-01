@@ -132,7 +132,10 @@ public final class BenchmarkRunner {
                                     ? m.transcribeWithVad(vad, audio.wav(), VadOptions.DEFAULT)
                                             .text()
                                     : m.transcribe(
-                                            audio.pcm(), SAMPLE_RATE, TranscribeOptions.DEFAULT);
+                                                    audio.pcm(),
+                                                    SAMPLE_RATE,
+                                                    TranscribeOptions.DEFAULT)
+                                            .text();
                     if (k >= 0) {
                         times[k] = seconds(s);
                     }

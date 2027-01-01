@@ -37,7 +37,6 @@ public class FakeParakeetBinding implements ParakeetBinding {
     public String lastError = "Fake error";
     public String loadError = "Fake load error";
 
-    public String transcriptToReturn = "Test transcript";
     public String jsonToReturn = "{}";
     public boolean shouldFail = false;
 
@@ -120,18 +119,18 @@ public class FakeParakeetBinding implements ParakeetBinding {
     }
 
     @Override
-    public String parakeet_capi_transcribe_path_lang(
+    public String parakeet_capi_transcribe_path_json_lang(
             MemorySegment ctx, String wavPath, int decoder, String targetLang) {
         lastDecoder = decoder;
         lastTargetLang = targetLang;
         if (shouldFail) {
             return null;
         }
-        return transcriptToReturn;
+        return jsonToReturn;
     }
 
     @Override
-    public String parakeet_capi_transcribe_pcm_lang(
+    public String parakeet_capi_transcribe_pcm_json_lang(
             MemorySegment ctx,
             float[] pcm,
             int nSamples,
@@ -143,16 +142,6 @@ public class FakeParakeetBinding implements ParakeetBinding {
         lastDecoder = decoder;
         lastTargetLang = targetLang;
         lastSampleRate = sampleRate;
-        if (shouldFail) {
-            return null;
-        }
-        return transcriptToReturn;
-    }
-
-    @Override
-    public String parakeet_capi_transcribe_path_json(
-            MemorySegment ctx, String wavPath, int decoder) {
-        lastDecoder = decoder;
         if (shouldFail) {
             return null;
         }

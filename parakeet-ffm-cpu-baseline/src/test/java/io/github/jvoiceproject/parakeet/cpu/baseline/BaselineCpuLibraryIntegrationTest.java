@@ -117,7 +117,7 @@ class BaselineCpuLibraryIntegrationTest {
         assertTrue(Files.exists(Path.of(model)), "Model file must exist at " + model);
 
         try (ParakeetModel asr = Parakeet.loadModel(Path.of(model))) {
-            assertEquals(expectedText, asr.transcribe(Path.of(audio)));
+            assertEquals(expectedText, asr.transcribe(Path.of(audio)).text());
         }
     }
 }

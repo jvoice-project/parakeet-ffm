@@ -53,9 +53,8 @@ public final class FfmParakeetBinding implements ParakeetBinding {
     private final MethodHandle mh_set_concurrency;
     private final MethodHandle mh_set_threads;
 
-    private final MethodHandle mh_transcribe_path_lang;
-    private final MethodHandle mh_transcribe_pcm_lang;
-    private final MethodHandle mh_transcribe_path_json;
+    private final MethodHandle mh_transcribe_path_json_lang;
+    private final MethodHandle mh_transcribe_pcm_json_lang;
 
     private final MethodHandle mh_stream_begin_lang;
     private final MethodHandle mh_stream_feed_json;
@@ -157,22 +156,22 @@ public final class FfmParakeetBinding implements ParakeetBinding {
                         "parakeet_capi_set_threads",
                         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
 
-        mh_transcribe_path_lang =
+        mh_transcribe_path_json_lang =
                 find(
                         lookup,
                         linker,
-                        "parakeet_capi_transcribe_path_lang",
+                        "parakeet_capi_transcribe_path_json_lang",
                         FunctionDescriptor.of(
                                 ValueLayout.ADDRESS,
                                 ValueLayout.ADDRESS,
                                 ValueLayout.ADDRESS,
                                 ValueLayout.JAVA_INT,
                                 ValueLayout.ADDRESS));
-        mh_transcribe_pcm_lang =
+        mh_transcribe_pcm_json_lang =
                 find(
                         lookup,
                         linker,
-                        "parakeet_capi_transcribe_pcm_lang",
+                        "parakeet_capi_transcribe_pcm_json_lang",
                         FunctionDescriptor.of(
                                 ValueLayout.ADDRESS,
                                 ValueLayout.ADDRESS,
@@ -181,16 +180,6 @@ public final class FfmParakeetBinding implements ParakeetBinding {
                                 ValueLayout.JAVA_INT,
                                 ValueLayout.JAVA_INT,
                                 ValueLayout.ADDRESS));
-        mh_transcribe_path_json =
-                find(
-                        lookup,
-                        linker,
-                        "parakeet_capi_transcribe_path_json",
-                        FunctionDescriptor.of(
-                                ValueLayout.ADDRESS,
-                                ValueLayout.ADDRESS,
-                                ValueLayout.ADDRESS,
-                                ValueLayout.JAVA_INT));
 
         mh_stream_begin_lang =
                 find(
@@ -522,7 +511,7 @@ public final class FfmParakeetBinding implements ParakeetBinding {
     }
 
     @Override
-    public String parakeet_capi_transcribe_path_lang(
+    public String parakeet_capi_transcribe_path_json_lang(
             MemorySegment ctx, String wavPath, int decoder, String targetLang) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment pathSeg =
@@ -535,7 +524,8 @@ public final class FfmParakeetBinding implements ParakeetBinding {
                             : MemorySegment.NULL;
             MemorySegment ptr =
                     (MemorySegment)
-                            mh_transcribe_path_lang.invokeExact(ctx, pathSeg, decoder, langSeg);
+                            mh_transcribe_path_json_lang.invokeExact(
+                                    ctx, pathSeg, decoder, langSeg);
             return readAndFreeString(ptr);
         } catch (Throwable t) {
             throw new ParakeetException("Failed to transcribe audio from " + wavPath, t);
@@ -543,7 +533,7 @@ public final class FfmParakeetBinding implements ParakeetBinding {
     }
 
     @Override
-    public String parakeet_capi_transcribe_pcm_lang(
+    public String parakeet_capi_transcribe_pcm_json_lang(
             MemorySegment ctx,
             float[] pcm,
             int nSamples,
@@ -561,28 +551,11 @@ public final class FfmParakeetBinding implements ParakeetBinding {
                             : MemorySegment.NULL;
             MemorySegment ptr =
                     (MemorySegment)
-                            mh_transcribe_pcm_lang.invokeExact(
+                            mh_transcribe_pcm_json_lang.invokeExact(
                                     ctx, pcmSeg, nSamples, sampleRate, decoder, langSeg);
             return readAndFreeString(ptr);
         } catch (Throwable t) {
             throw new ParakeetException("Failed to transcribe PCM audio", t);
-        }
-    }
-
-    @Override
-    public String parakeet_capi_transcribe_path_json(
-            MemorySegment ctx, String wavPath, int decoder) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment pathSeg =
-                    wavPath != null
-                            ? arena.allocateFrom(wavPath, StandardCharsets.UTF_8)
-                            : MemorySegment.NULL;
-            MemorySegment ptr =
-                    (MemorySegment) mh_transcribe_path_json.invokeExact(ctx, pathSeg, decoder);
-            return readAndFreeString(ptr);
-        } catch (Throwable t) {
-            throw new ParakeetException(
-                    "Failed to transcribe audio with timestamps from " + wavPath, t);
         }
     }
 

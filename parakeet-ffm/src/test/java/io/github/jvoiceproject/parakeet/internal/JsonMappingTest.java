@@ -30,6 +30,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.reflect.TypeToken;
@@ -49,6 +50,7 @@ public class JsonMappingTest {
                 {
                   "text": "Hello world",
                   "frame_sec": 0.080000,
+                  "language": "en-US",
                   "words": [
                     {"w": "Hello", "start": 0.480, "end": 0.640, "conf": 0.9100},
                     {"w": "world", "start": 0.640, "end": 0.920, "conf": 0.8800}
@@ -63,6 +65,7 @@ public class JsonMappingTest {
         Transcription t = Json.GSON.fromJson(json, Transcription.class);
 
         assertEquals("Hello world", t.text());
+        assertEquals("en-US", t.language());
         assertEquals(0.08, t.frameSec(), 1e-6);
         assertEquals(2, t.words().size());
 
@@ -86,6 +89,7 @@ public class JsonMappingTest {
                   "eou": 1,
                   "eob": 0,
                   "frame_sec": 0.080000,
+                  "language": "de-DE",
                   "events": [
                     {"type": "eou", "frame": 31, "t": 2.480}
                   ],
@@ -98,6 +102,7 @@ public class JsonMappingTest {
         TranscribeStreamResult res = Json.GSON.fromJson(json, TranscribeStreamResult.class);
 
         assertEquals("some words", res.text());
+        assertEquals("de-DE", res.language());
         assertTrue(res.eou());
         assertFalse(res.eob());
         assertEquals(0.08, res.frameSec(), 1e-6);
@@ -108,6 +113,14 @@ public class JsonMappingTest {
         assertEquals(2.480, res.events().getFirst().time());
 
         assertEquals(1, res.words().size());
+    }
+
+    @Test
+    void languageIsNullIfNotReported() {
+        String json = "{\"text\": \"Hello\"}";
+
+        assertNull(Json.GSON.fromJson(json, Transcription.class).language());
+        assertNull(Json.GSON.fromJson(json, TranscribeStreamResult.class).language());
     }
 
     @Test

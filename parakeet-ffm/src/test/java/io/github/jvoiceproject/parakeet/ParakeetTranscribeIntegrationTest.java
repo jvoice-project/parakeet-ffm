@@ -30,7 +30,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -39,6 +41,7 @@ import java.util.concurrent.Future;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -101,12 +104,13 @@ public class ParakeetTranscribeIntegrationTest extends ParakeetIntegrationTest {
         try (ParakeetModel model = Parakeet.loadModel(modelPath)) {
             assertEquals(ModelKind.ASR, model.kind());
 
-            String text = model.transcribe(audioPath);
-            assertEquals(expectedText, text);
+            Transcription t = model.transcribe(audioPath);
+            assertEquals(expectedText, t.text());
+            assertNull(t.language(), "The model does not report languages");
 
             float[] pcm = readWavMono16k(audioPath);
-            String pcmText = model.transcribe(pcm, 16000, TranscribeOptions.DEFAULT);
-            assertEquals(expectedText, pcmText);
+            Transcription pcmResult = model.transcribe(pcm, 16000, TranscribeOptions.DEFAULT);
+            assertEquals(t, pcmResult);
         }
     }
 
@@ -116,7 +120,7 @@ public class ParakeetTranscribeIntegrationTest extends ParakeetIntegrationTest {
         try (ParakeetModel model = Parakeet.loadModel(modelPath)) {
             assertEquals(ModelKind.ASR, model.kind());
 
-            Transcription t = model.transcribeWithTimestamps(audioPath, TranscribeOptions.DEFAULT);
+            Transcription t = model.transcribe(audioPath, TranscribeOptions.DEFAULT);
             assertNotNull(t);
             assertEquals(expectedText, t.text());
             assertTrue(t.frameSec() > 0.0);
@@ -179,26 +183,34 @@ public class ParakeetTranscribeIntegrationTest extends ParakeetIntegrationTest {
             named = NEMOTRON_MODEL_ENV,
             matches = ".+",
             disabledReason = NEMOTRON_MISSING)
-    void streamingTranscriptionOmitsLanguageTags(String language) throws Exception {
+    void streamingTranscriptionReportsLanguage(String language) throws Exception {
         try (ParakeetModel model = Parakeet.loadModel(nemotronModelPath())) {
             float[] pcm = readWavMono16k(audioPath);
             StringBuilder text = new StringBuilder();
             List<Word> words = new ArrayList<>();
+            Set<String> languages = new HashSet<>();
 
             try (TranscribeStream stream = model.startTranscribeStream(language)) {
                 int chunkSize = 1600; // 100 ms at 16 kHz
                 for (int offset = 0; offset < pcm.length; offset += chunkSize) {
                     int end = Math.min(offset + chunkSize, pcm.length);
                     TranscribeStreamResult res = stream.feed(Arrays.copyOfRange(pcm, offset, end));
+                    if (res.language() != null) {
+                        languages.add(res.language());
+                    }
                     text.append(res.text());
                     words.addAll(res.words());
                 }
                 TranscribeStreamResult fin = stream.finish();
+                if (fin.language() != null) {
+                    languages.add(fin.language());
+                }
                 text.append(fin.text());
                 words.addAll(fin.words());
             }
 
             assertNoLanguageTags(text.toString(), words);
+            assertEquals(Set.of("de".equals(language) ? "de-DE" : "en-US"), languages);
         }
     }
 
@@ -207,12 +219,23 @@ public class ParakeetTranscribeIntegrationTest extends ParakeetIntegrationTest {
             named = NEMOTRON_MODEL_ENV,
             matches = ".+",
             disabledReason = NEMOTRON_MISSING)
-    void offlineTranscriptionOmitsLanguageTags() {
-        TranscribeOptions options = TranscribeOptions.builder().language("en-US").build();
-        try (ParakeetModel model = Parakeet.loadModel(nemotronModelPath())) {
-            Transcription t = model.transcribeWithTimestamps(audioPath, options);
-            assertNoLanguageTags(t.text(), t.words());
-            assertEquals(t.text(), model.transcribe(audioPath, options));
+    void offlineTranscriptionReportsLanguage() throws Exception {
+        try (ParakeetModel model = Parakeet.loadModel(nemotronModelPath());
+                ParakeetModel vad = Parakeet.loadModel(vadModelPath)) {
+            Transcription recognized = model.transcribe(audioPath);
+            assertNoLanguageTags(recognized.text(), recognized.words());
+            assertEquals("en-US", recognized.language());
+
+            // With a language hint, the model reports that language
+            TranscribeOptions german = TranscribeOptions.builder().language("de").build();
+            Transcription hinted = model.transcribe(audioPath, german);
+            assertNoLanguageTags(hinted.text(), hinted.words());
+            assertEquals("de-DE", hinted.language());
+            assertEquals(hinted, model.transcribe(readWavMono16k(audioPath), 16000, german));
+
+            assertEquals(
+                    "en-US",
+                    model.transcribeWithVad(vad, audioPath, VadOptions.DEFAULT).language());
         }
     }
 
@@ -253,7 +276,7 @@ public class ParakeetTranscribeIntegrationTest extends ParakeetIntegrationTest {
 
             ExecutorService executor = Executors.newFixedThreadPool(2);
             try {
-                Callable<String> task = () -> model.transcribe(audioPath);
+                Callable<String> task = () -> model.transcribe(audioPath).text();
                 List<Future<String>> futures = executor.invokeAll(List.of(task, task));
                 for (Future<String> f : futures) {
                     assertEquals(expectedText, f.get());

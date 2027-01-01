@@ -159,9 +159,11 @@ public interface ParakeetBinding {
      * @param decoder Selects the head: 0 = default, 1 = ctc, 2 = tdt/rnnt.
      * @param targetLang Locale string (e.g., "en", "de", "auto"). NULL or "" uses the model's
      *     default.
-     * @return Transcribed text string, or NULL on error (sets context's last error).
+     * @return JSON document string containing text, words and tokens with timestamps and confidence
+     *     (matching NeMo 'max_prob' method), and the recognized language if the model reports it,
+     *     or NULL on error (sets context's last error).
      */
-    String parakeet_capi_transcribe_path_lang(
+    String parakeet_capi_transcribe_path_json_lang(
             MemorySegment ctx, String wavPath, int decoder, String targetLang);
 
     /**
@@ -175,26 +177,16 @@ public interface ParakeetBinding {
      * @param decoder Selects the head: 0 = default, 1 = ctc, 2 = tdt/rnnt.
      * @param targetLang Locale string (e.g., "en", "de", "auto"). NULL or "" uses the model's
      *     default.
-     * @return Transcribed text string, or NULL on error.
+     * @return JSON document string as from {@link #parakeet_capi_transcribe_path_json_lang}, or
+     *     NULL on error.
      */
-    String parakeet_capi_transcribe_pcm_lang(
+    String parakeet_capi_transcribe_pcm_json_lang(
             MemorySegment ctx,
             float[] pcm,
             int nSamples,
             int sampleRate,
             int decoder,
             String targetLang);
-
-    /**
-     * Transcribe a WAV file returning a JSON document with per-word and per-token timestamps +
-     * confidence (matching NeMo 'max_prob' method).
-     *
-     * @param ctx The native context pointer.
-     * @param wavPath Path to the WAV audio file.
-     * @param decoder Selects the head: 0 = default, 1 = ctc, 2 = tdt/rnnt.
-     * @return JSON document string containing words, tokens, and timestamps, or NULL on error.
-     */
-    String parakeet_capi_transcribe_path_json(MemorySegment ctx, String wavPath, int decoder);
 
     /**
      * Begin a streaming session selecting the language prompt for multilingual models. The context

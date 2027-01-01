@@ -102,7 +102,7 @@ public class ParakeetModelTest {
 
     @Test
     void transcribeFloatPcm() {
-        fake.transcriptToReturn = "Hello world";
+        fake.jsonToReturn = "{\"text\": \"Hello world\"}";
         TranscribeOptions options =
                 TranscribeOptions.builder()
                         .decoder(TranscribeOptions.Decoder.CTC)
@@ -110,9 +110,9 @@ public class ParakeetModelTest {
                         .build();
 
         float[] pcm = new float[] {0.1f, -0.1f};
-        String result = model.transcribe(pcm, 16000, options);
+        Transcription result = model.transcribe(pcm, 16000, options);
 
-        assertEquals("Hello world", result);
+        assertEquals("Hello world", result.text());
         assertEquals(TranscribeOptions.Decoder.CTC.getValue(), fake.lastDecoder);
         assertEquals("en", fake.lastTargetLang);
         assertEquals(16000, fake.lastSampleRate);
@@ -120,7 +120,7 @@ public class ParakeetModelTest {
 
     @Test
     void transcribeSignedPcm() {
-        fake.transcriptToReturn = "Hello world";
+        fake.jsonToReturn = "{\"text\": \"Hello world\"}";
         short[] pcm = new short[] {-32768, 0, 16384};
 
         TranscribeOptions options =
@@ -129,7 +129,7 @@ public class ParakeetModelTest {
                         .language("en")
                         .build();
 
-        String result = model.transcribe(pcm, 16000, options);
+        Transcription result = model.transcribe(pcm, 16000, options);
 
         assertNotNull(fake.lastPcm);
         assertEquals(3, fake.lastPcm.length);
@@ -137,7 +137,7 @@ public class ParakeetModelTest {
         assertEquals(0.0f, fake.lastPcm[1], 1e-6f);
         assertEquals(0.5f, fake.lastPcm[2], 1e-6f);
 
-        assertEquals("Hello world", result);
+        assertEquals("Hello world", result.text());
         assertEquals(TranscribeOptions.Decoder.CTC.getValue(), fake.lastDecoder);
         assertEquals("en", fake.lastTargetLang);
         assertEquals(16000, fake.lastSampleRate);
@@ -148,10 +148,11 @@ public class ParakeetModelTest {
         Path wav = tempDir.resolve("test.wav");
         Files.write(wav, new byte[] {1, 2, 3});
 
-        fake.transcriptToReturn = "Wav transcript";
-        String result = model.transcribe(wav);
+        fake.jsonToReturn = "{\"text\": \"Wav transcript\"}";
+        Transcription result = model.transcribe(wav);
 
-        assertEquals("Wav transcript", result);
+        assertEquals("Wav transcript", result.text());
+        assertNull(result.language());
     }
 
     @Test
@@ -161,7 +162,7 @@ public class ParakeetModelTest {
     }
 
     @Test
-    void transcribeWithTimestampsWav(@TempDir Path tempDir) throws IOException {
+    void transcribeWavReturnsDetails(@TempDir Path tempDir) throws IOException {
         Path wav = tempDir.resolve("test.wav");
         Files.write(wav, new byte[] {1, 2, 3});
 
@@ -169,16 +170,18 @@ public class ParakeetModelTest {
                 """
                 {
                   "text": "Hello",
+                  "language": "en-US",
                   "frame_sec": 0.08,
                   "words": [{"w": "Hello", "start": 0.1, "end": 0.5, "conf": 0.95}],
                   "tokens": [{"id": 10, "t": 0.1, "conf": 0.95}]
                 }
                 """;
 
-        Transcription t = model.transcribeWithTimestamps(wav, TranscribeOptions.DEFAULT);
+        Transcription t = model.transcribe(wav, TranscribeOptions.DEFAULT);
 
         assertNotNull(t);
         assertEquals("Hello", t.text());
+        assertEquals("en-US", t.language());
         assertEquals(0.08, t.frameSec());
         assertEquals(1, t.words().size());
         assertEquals("Hello", t.words().getFirst().text());
@@ -472,7 +475,7 @@ public class ParakeetModelTest {
 
     @Test
     void concurrentTranscribeAndClose() throws Exception {
-        fake.transcriptToReturn = "Concurrent";
+        fake.jsonToReturn = "{\"text\": \"Concurrent\"}";
         int threadCount = 8;
         int iterationsPerThread = 100;
         ExecutorService executor = Executors.newFixedThreadPool(threadCount + 1);

@@ -8,6 +8,7 @@ parakeet.cpp is a fast, portable C++ implementation of NVIDIA Parakeet and Nemot
 - **High-Performance ASR**: Offline and streaming speech recognition using TDT, RNN-T, and CTC decoder architectures.
 - **Cache-Aware Streaming**: Incremental streaming with End-of-Utterance (`<EOU>`) and End-of-Backchannel (`<EOB>`) event detection.
 - **Word & Token Timestamps**: Detailed word boundaries, token IDs, and confidence scores.
+- **Language Recognition**: Reports the recognized language for models that support it, such as Nemotron 3.5 ASR.
 - **Voice Activity Detection**: Standalone VAD support using Silero VAD GGUF models or ASR models with integrated VAD heads.
 - **Pure Java FFM API**: Direct native downcalls via Java's Foreign Function & Memory API and off-heap memory management with zero JNI glue code and zero third-party bridge dependencies.
 
@@ -160,7 +161,7 @@ import java.nio.file.Path;
 Parakeet.loadLibrary();
 
 try (ParakeetModel model = Parakeet.loadModel(Path.of("tdt_ctc-110m-q8_0.gguf"))) {
-    String transcript = model.transcribe(Path.of("audio.wav"));
+    String transcript = model.transcribe(Path.of("audio.wav")).text();
     System.out.println("Transcript: " + transcript);
 }
 ```
@@ -170,7 +171,6 @@ try (ParakeetModel model = Parakeet.loadModel(Path.of("tdt_ctc-110m-q8_0.gguf"))
 ```java
 import io.github.jvoiceproject.parakeet.Parakeet;
 import io.github.jvoiceproject.parakeet.ParakeetModel;
-import io.github.jvoiceproject.parakeet.transcribe.TranscribeOptions;
 import io.github.jvoiceproject.parakeet.transcribe.Transcription;
 import io.github.jvoiceproject.parakeet.transcribe.Word;
 import java.nio.file.Path;
@@ -178,7 +178,7 @@ import java.nio.file.Path;
 Parakeet.loadLibrary();
 
 try (ParakeetModel model = Parakeet.loadModel(Path.of("tdt_ctc-110m-q8_0.gguf"))) {
-    Transcription result = model.transcribeWithTimestamps(Path.of("audio.wav"), TranscribeOptions.DEFAULT);
+    Transcription result = model.transcribe(Path.of("audio.wav"));
     System.out.println("Full text: " + result.text());
 
     for (Word word : result.words()) {
@@ -218,6 +218,22 @@ try (ParakeetModel model = Parakeet.loadModel(Path.of("realtime_eou_120m-v1-q8_0
     System.out.println(finalResult.text());
 }
 ```
+
+### Recognized Language
+
+Multilingual models that report the language they recognize, such as `nemotron-3.5-asr-streaming-0.6b`, return it as a language tag, e.g. `en-US`:
+
+```java
+Transcription result = model.transcribe(Path.of("audio.wav"));
+System.out.println("Language: " + result.language()); // null if the model did not report one
+```
+
+The model reports the language at the end of each sentence:
+
+- `Transcription.language()` is the language of the last sentence.
+- `TranscribeStreamResult.language()` is `null` unless a sentence ended since the last call. It applies to that sentence, whose text earlier calls may already have returned.
+
+Do not set a language in `TranscribeOptions` or `startTranscribeStream`, or set it to `auto`: otherwise, the model mostly reports the language you set.
 
 ### Voice Activity Detection (VAD)
 
@@ -316,7 +332,7 @@ Run the test suite and package the JAR:
 
 Maven will automatically download the test models and test audio during `generate-test-resources` and execute the unit and integration tests.
 
-The tests for models that emit language tags are skipped by default, as they need a large model.
+The tests for models that report the recognized language are skipped by default, as they need a large model.
 To run them, download [`nemotron-3.5-asr-streaming-0.6b-q4_k.gguf`](https://huggingface.co/mudler/parakeet-cpp-gguf) and point `PARAKEET_NEMOTRON_MODEL` to it:
 
 ```shell
